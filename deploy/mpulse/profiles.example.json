@@ -1,10 +1,12 @@
 {
-  "schema": "virtual-space-trotting.mpulse-profiles.v1",
+  "schema": "virtual-space-trotting.mpulse-profiles.v2",
+  "primary": "example",
   "profiles": {
     "example": {
       "description": "Example profile only",
       "script_base_url": "https://collector.example.com/boomerang/",
-      "api_key": "XXXXX-XXXXX-XXXXX-XXXXX-XXXXX"
+      "api_key": "XXXXX-XXXXX-XXXXX-XXXXX-XXXXX",
+      "enabled": true
     }
   }
 }

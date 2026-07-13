@@ -1,13 +1,17 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://virtual-space-trotting.invalid/schemas/mpulse-profiles.v1.json",
+  "$id": "https://virtual-space-trotting.invalid/schemas/mpulse-profiles.v2.json",
   "title": "VirtualSpaceTrotting mPulse profiles",
   "type": "object",
   "additionalProperties": false,
-  "required": ["schema", "profiles"],
+  "required": ["schema", "primary", "profiles"],
   "properties": {
     "schema": {
-      "const": "virtual-space-trotting.mpulse-profiles.v1"
+      "const": "virtual-space-trotting.mpulse-profiles.v2"
+    },
+    "primary": {
+      "type": "string",
+      "pattern": "^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$"
     },
     "profiles": {
       "type": "object",
@@ -18,7 +22,7 @@
       "additionalProperties": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["description", "script_base_url", "api_key"],
+        "required": ["description", "script_base_url", "api_key", "enabled"],
         "properties": {
           "description": {
             "type": "string",
@@ -33,6 +37,9 @@
           "api_key": {
             "type": "string",
             "pattern": "^[A-Za-z0-9]{5}(?:-[A-Za-z0-9]{5}){4}$"
+          },
+          "enabled": {
+            "type": "boolean"
           }
         }
       }

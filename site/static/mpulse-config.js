@@ -1,1 +1,1 @@
-window.VST_MPULSE_PROFILE = null;
+window.VST_MPULSE_CONFIG = null;

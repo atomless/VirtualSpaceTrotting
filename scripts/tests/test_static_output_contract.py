@@ -1,3 +1,5 @@
+import json
+import re
 import unittest
 from pathlib import Path
 
@@ -78,9 +80,19 @@ class StaticOutputContractTests(unittest.TestCase):
         template = APP_TEMPLATE.read_text(encoding="utf-8")
 
         self.assertIn('<script src="/mpulse-config.js"></script>', template)
+        self.assertIn('<script src="/mpulse-fanout.js"></script>', template)
         self.assertLess(template.index('/mpulse-config.js'), template.index("window.BOOMR_config"))
-        self.assertIn("window.VST_MPULSE_PROFILE", template)
-        self.assertIn("profile.scriptBaseUrl + profile.apiKey", template)
+        self.assertLess(template.index('/mpulse-config.js'), template.index('/mpulse-fanout.js'))
+        self.assertLess(template.index('/mpulse-fanout.js'), template.index("window.BOOMR.snippetStart"))
+        self.assertIn("window.VST_MPULSE_CONFIG", template)
+        self.assertIn("Array.isArray(config.profiles)", template)
+        self.assertIn("profile.name === config.primary", template)
+        self.assertIn("primaryProfile.scriptBaseUrl + primaryProfile.apiKey", template)
+        self.assertIn("window.VST_MPULSE_FANOUT.start(config, window)", template)
+        self.assertLess(
+            template.index("window.VST_MPULSE_FANOUT.start(config, window)"),
+            template.index("window.BOOMR.snippetStart"),
+        )
         self.assertIn("window.BOOMR_config", template)
         self.assertIn("window.BOOMR.snippetStart", template)
         self.assertIn("window.BOOMR.snippetExecuted = true", template)
@@ -92,6 +104,44 @@ class StaticOutputContractTests(unittest.TestCase):
         self.assertIn("iframeLoader(true)", template)
         self.assertNotIn("https://c.go-mpulse.net/boomerang/", template)
 
+    def test_resource_timing_excludes_only_beacon_initiators(self) -> None:
+        template = APP_TEMPLATE.read_text(encoding="utf-8")
+        match = re.search(r"trackedResourceTypes:\s*(\[[^\]]+\])", template, re.DOTALL)
+
+        self.assertIsNotNone(match)
+        tracked_resource_types = set(json.loads(match.group(1)))
+        self.assertEqual(
+            tracked_resource_types,
+            {
+                "audio",
+                "body",
+                "css",
+                "early-hints",
+                "embed",
+                "eventsource",
+                "fetch",
+                "font",
+                "frame",
+                "html",
+                "iframe",
+                "image",
+                "img",
+                "input",
+                "link",
+                "navigation",
+                "object",
+                "other",
+                "ping",
+                "script",
+                "source",
+                "subdocument",
+                "track",
+                "video",
+                "xmlhttprequest",
+            },
+        )
+        self.assertNotIn("beacon", tracked_resource_types)
+
     def test_boomerang_non_page_load_instrumentation_is_bootstrapped(self) -> None:
         template = APP_TEMPLATE.read_text(encoding="utf-8")
         layout = ROOT_LAYOUT_SVELTE.read_text(encoding="utf-8")
@@ -102,11 +152,11 @@ class StaticOutputContractTests(unittest.TestCase):
         self.assertIn("installBoomerangInstrumentation", layout)
         self.assertIn("onMount", layout)
 
-    def test_missing_host_profile_keeps_static_build_inert(self) -> None:
+    def test_missing_host_config_keeps_static_build_inert(self) -> None:
         placeholder = MPULSE_PLACEHOLDER.read_text(encoding="utf-8")
         config = SVELTE_CONFIG.read_text(encoding="utf-8")
 
-        self.assertEqual(placeholder, "window.VST_MPULSE_PROFILE = null;\n")
+        self.assertEqual(placeholder, "window.VST_MPULSE_CONFIG = null;\n")
         self.assertNotIn("publicPrefix", config)
         self.assertNotIn("LINODE_", config)
 

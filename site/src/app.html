@@ -8,23 +8,90 @@
       content="VirtualSpaceTrotting is an atlas of fictional generated satellite-style locations."
     />
     <script src="/mpulse-config.js"></script>
+    <script src="/mpulse-fanout.js"></script>
     <script>
-      var profile = window.VST_MPULSE_PROFILE;
-      var validProfile =
-        profile &&
-        typeof profile.apiKey === "string" &&
-        /^[A-Za-z0-9]{5}(?:-[A-Za-z0-9]{5}){4}$/.test(profile.apiKey) &&
-        typeof profile.scriptBaseUrl === "string" &&
-        /^https:\/\/[^?#]+\/boomerang\/$/.test(profile.scriptBaseUrl);
+      var config = window.VST_MPULSE_CONFIG;
+      var primaryProfile = null;
+      var validConfig = Boolean(
+        config &&
+        typeof config.primary === "string" &&
+        Array.isArray(config.profiles) &&
+        config.profiles.length
+      );
+      var profileNames = {};
+      var primaryMatches = 0;
+
+      if (validConfig) {
+        for (var profileIndex = 0; profileIndex < config.profiles.length; profileIndex += 1) {
+          var profile = config.profiles[profileIndex];
+          var validProfile =
+            profile &&
+            typeof profile.name === "string" &&
+            profile.name &&
+            !profileNames[profile.name] &&
+            typeof profile.apiKey === "string" &&
+            /^[A-Za-z0-9]{5}(?:-[A-Za-z0-9]{5}){4}$/.test(profile.apiKey) &&
+            typeof profile.scriptBaseUrl === "string" &&
+            /^https:\/\/[^?#]+\/boomerang\/$/.test(profile.scriptBaseUrl);
+
+          if (!validProfile) {
+            validConfig = false;
+            break;
+          }
+          profileNames[profile.name] = true;
+          if (profile.name === config.primary) {
+            primaryProfile = profile;
+            primaryMatches += 1;
+          }
+        }
+      }
+      validConfig = validConfig && primaryMatches === 1;
 
       window.BOOMR_live = 1;
       window.BOOMR_config = {
         Errors: { monitorReporting: true, monitorRejections: true },
         LOGN: { storeConfig: true },
-        Continuity: { afterOnload: true, afterOnloadMaxLength: false }
+        Continuity: { afterOnload: true, afterOnloadMaxLength: false },
+        ResourceTiming: {
+          trackedResourceTypes: [
+            "other",
+            "img",
+            "link",
+            "script",
+            "css",
+            "xmlhttprequest",
+            "html",
+            "image",
+            "fetch",
+            "iframe",
+            "subdocument",
+            "body",
+            "input",
+            "frame",
+            "object",
+            "video",
+            "audio",
+            "source",
+            "track",
+            "embed",
+            "eventsource",
+            "navigation",
+            "early-hints",
+            "ping",
+            "font"
+          ]
+        }
       };
       window.BOOMR = window.BOOMR || {};
-      window.BOOMR_API_key = validProfile ? profile.apiKey : "";
+      window.BOOMR_API_key = validConfig ? primaryProfile.apiKey : "";
+
+      if (
+        validConfig &&
+        window.VST_MPULSE_FANOUT &&
+        typeof window.VST_MPULSE_FANOUT.start === "function"
+      ) {
+        window.VST_MPULSE_FANOUT.start(config, window);
+      }
     </script>
     <script>
       (function captureEarlyBoomerangEvents() {
@@ -89,8 +156,7 @@
     </script>
     <script>
       (function initBoomerang() {
-        var profile = window.VST_MPULSE_PROFILE;
-        if (!window.BOOMR_API_key || !profile) return;
+        if (!window.BOOMR_API_key || !primaryProfile) return;
 
         if (window.BOOMR && (window.BOOMR.version || window.BOOMR.snippetExecuted)) {
           return;
@@ -100,7 +166,7 @@
         window.BOOMR.snippetStart = new Date().getTime();
         window.BOOMR.snippetExecuted = true;
         window.BOOMR.snippetVersion = 14;
-        window.BOOMR.url = profile.scriptBaseUrl + profile.apiKey;
+        window.BOOMR.url = primaryProfile.scriptBaseUrl + primaryProfile.apiKey;
 
         var where = document.currentScript || document.getElementsByTagName("script")[0];
         var parentNode = where.parentNode;

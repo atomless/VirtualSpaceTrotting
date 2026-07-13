@@ -1,6 +1,6 @@
 # VirtualSpaceTrotting Project Status
 
-Last updated: 2026-06-30.
+Last updated: 2026-07-13.
 
 ## Product Status
 
@@ -19,10 +19,12 @@ The current launch seed contains 64 locations across 11 categories. The map inde
 ## mPulse Status
 
 - The document head contains Akamai's non-blocking Boomerang loader snippet version 14.
-- The active endpoint and API-key pair come from a host-managed named profile registry rather than the release build.
-- Operators can list, switch, verify, edit, and roll back profiles over SSH with `vst-mpulse`.
-- Page-load instrumentation is enriched by the plugins supplied by the active tenant.
+- Enabled endpoint/API-key pairs and the named primary come from a host-managed v2 profile registry rather than the release build.
+- Operators can list, enable, disable, select the primary, verify, edit, and roll back complete registry states over SSH with `vst-mpulse`.
+- The primary tenant supplies the one Boomerang runtime and its page-load plugins.
+- Every finalized page-load and non-page-load beacon is offered to the primary and every enabled secondary tenant. Secondary configuration and delivery are best effort and isolated per destination.
 - Site instrumentation covers consequential Fetch/XHR activity, post-load errors, first input, unload metrics, and back-forward cache restoration where the tenant build does not already provide the corresponding behavior.
+- Normal mirrored `sendBeacon` traffic is excluded from ResourceTiming waterfalls; a keepalive-Fetch fallback can still appear as a `fetch` resource.
 - SPA instrumentation is deliberately excluded because the intended instrumentation model is a static multi-page site.
 
 See [Boomerang instrumentation](../boomerang-instrumentation.md) for the plugin and beacon inventory.
@@ -32,7 +34,7 @@ See [Boomerang instrumentation](../boomerang-instrumentation.md) for the plugin 
 - The production site runs on Linode as a systemd-managed Spin service behind Caddy.
 - Spin listens only on `127.0.0.1:3000`; Caddy provides public HTTP-to-HTTPS redirection and TLS termination.
 - UFW, the Linode cloud firewall, SSH restrictions, and Fail2ban protect the host.
-- Release bundles are built from committed `HEAD` and remain independent of the selected mPulse tenant.
+- Release bundles are built from committed `HEAD` and remain independent of the host's mPulse registry.
 - Profile configuration and state live under `/etc/opt/virtual-space-trotting` and `/var/opt/virtual-space-trotting`, so ordinary application deployments preserve them.
 - Deployment and profile mutations share an exclusive lock and automatically roll back on failed verification.
 
@@ -40,7 +42,8 @@ The live site is [https://172.239.117.12.sslip.io](https://172.239.117.12.sslip.
 
 ## Remaining Work
 
+- Deploy the v2 registry and multi-tenant fanout upgrade to the live Linode, then verify representative beacons in every enabled tenant.
 - Add individual limited Linux accounts and SSH keys for team members so profile audit history identifies each operator rather than the shared `vst` account.
 - Add further authorised mPulse endpoint/key profiles as testing requires them.
 - Reassess the launch content target and generated image corpus before public launch.
-- Complete representative browser-level beacon checks whenever the active tenant's delivered plugin set changes.
+- Repeat representative browser-level beacon checks whenever the primary tenant's delivered plugin set or any enabled tenant definition changes.

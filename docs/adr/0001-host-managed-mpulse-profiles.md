@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted on 2026-06-30.
+Superseded on 2026-07-13 by [ADR 0002: Multi-Tenant mPulse Beacon Fanout](0002-mpulse-multi-tenant-beacon-fanout.md).
 
 ## Context
 

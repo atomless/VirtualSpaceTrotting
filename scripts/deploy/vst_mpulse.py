@@ -20,7 +20,7 @@ try:
         DEFAULT_ADMIN_CONFIG_PATH,
         DEFAULT_REGISTRY_PATH,
         DEFAULT_STATE_DIR,
-        default_probe,
+        make_profile_probe,
         make_public_verifier,
     )
     from scripts.mpulse_profiles import Profile, Registry, RegistryError, parse_registry_text
@@ -32,7 +32,7 @@ except ModuleNotFoundError:
         DEFAULT_ADMIN_CONFIG_PATH,
         DEFAULT_REGISTRY_PATH,
         DEFAULT_STATE_DIR,
-        default_probe,
+        make_profile_probe,
         make_public_verifier,
     )
 
@@ -60,8 +60,8 @@ class MPulseCLI:
         admin_config_path: Path = DEFAULT_ADMIN_CONFIG_PATH,
         run_privileged: Optional[Callable[..., int]] = None,
         run_editor: Callable[[Path], int] = default_editor,
-        probe: Callable[[Profile], None] = default_probe,
-        verify_public: Optional[Callable[[Profile], None]] = None,
+        probe: Optional[Callable[[Profile], None]] = None,
+        verify_public: Optional[Callable[[Registry], None]] = None,
         output: TextIO = sys.stdout,
     ) -> None:
         self.registry_path = Path(registry_path)
@@ -70,13 +70,9 @@ class MPulseCLI:
         self.admin_config_path = Path(admin_config_path)
         self.run_privileged = run_privileged or self._run_privileged
         self.run_editor = run_editor
-        self.probe = probe
+        self.probe = probe or self._probe_profile
         self.verify_public = verify_public or self._verify_public
         self.output = output
-
-    @property
-    def active_path(self) -> Path:
-        return self.state_dir / "active-profile"
 
     @property
     def history_path(self) -> Path:
@@ -90,21 +86,18 @@ class MPulseCLI:
         except RegistryError as exc:
             raise CLIError(str(exc)) from exc
 
-    def _active_name(self) -> str:
+    def _public_base_url(self) -> str:
         try:
-            name = self.active_path.read_text(encoding="utf-8").strip()
-        except FileNotFoundError as exc:
-            raise CLIError("No mPulse profile is active") from exc
-        if not name:
-            raise CLIError("No mPulse profile is active")
-        return name
+            payload = json.loads(self.admin_config_path.read_text(encoding="utf-8"))
+            public_base_url = payload["public_base_url"]
+        except (OSError, json.JSONDecodeError, KeyError, TypeError) as exc:
+            raise CLIError(f"Invalid administrator configuration: {self.admin_config_path}") from exc
+        if not isinstance(public_base_url, str) or not public_base_url.startswith("https://"):
+            raise CLIError("Administrator public_base_url must use HTTPS")
+        return public_base_url
 
-    def _current_profile(self) -> Profile:
-        registry = self._registry()
-        try:
-            return registry.profile(self._active_name())
-        except RegistryError as exc:
-            raise CLIError(str(exc)) from exc
+    def _probe_profile(self, profile: Profile) -> None:
+        make_profile_probe(self._public_base_url())(profile)
 
     def _run_privileged(self, args: Sequence[str], input_text: Optional[str] = None) -> int:
         result = subprocess.run(
@@ -115,13 +108,8 @@ class MPulseCLI:
         )
         return int(result.returncode)
 
-    def _verify_public(self, profile: Profile) -> None:
-        try:
-            payload = json.loads(self.admin_config_path.read_text(encoding="utf-8"))
-            public_base_url = payload["public_base_url"]
-        except (OSError, json.JSONDecodeError, KeyError, TypeError) as exc:
-            raise CLIError(f"Invalid administrator configuration: {self.admin_config_path}") from exc
-        make_public_verifier(public_base_url)(profile)
+    def _verify_public(self, registry: Registry) -> None:
+        make_public_verifier(self._public_base_url())(registry)
 
     def _privileged(self, args: Sequence[str], input_text: Optional[str] = None) -> None:
         if self.run_privileged(args, input_text) != 0:
@@ -129,28 +117,23 @@ class MPulseCLI:
 
     def list_profiles(self) -> None:
         registry = self._registry()
-        try:
-            active = self._active_name()
-        except CLIError:
-            active = ""
         for name, profile in sorted(registry.profiles.items()):
-            marker = "*" if name == active else " "
+            marker = "P" if name == registry.primary else " "
+            state = "enabled" if profile.enabled else "disabled"
             host = urlsplit(profile.script_base_url).hostname or ""
-            print(f"{marker} {name:<24} {host:<40} {profile.description}", file=self.output)
-
-    def show_current(self) -> None:
-        profile = self._current_profile()
-        fingerprint = hashlib.sha256(profile.api_key.encode("ascii")).hexdigest()[:12]
-        host = urlsplit(profile.script_base_url).hostname or ""
-        print(f"profile: {profile.name}", file=self.output)
-        print(f"endpoint: {host}", file=self.output)
-        print(f"key fingerprint: sha256:{fingerprint}", file=self.output)
+            fingerprint = hashlib.sha256(profile.api_key.encode("ascii")).hexdigest()[:12]
+            print(
+                f"{marker} {state:<8} {name:<24} {host:<35} "
+                f"sha256:{fingerprint}  {profile.description}",
+                file=self.output,
+            )
 
     def verify(self) -> None:
-        profile = self._current_profile()
-        self.probe(profile)
-        self.verify_public(profile)
-        print(f"mPulse profile verified: {profile.name}", file=self.output)
+        registry = self._registry()
+        for profile in registry.enabled_profiles:
+            self.probe(profile)
+        self.verify_public(registry)
+        print(f"mPulse fanout verified: {len(registry.enabled_profiles)} enabled profile(s)", file=self.output)
 
     def show_history(self) -> None:
         try:
@@ -163,11 +146,14 @@ class MPulseCLI:
                 event = json.loads(line)
             except json.JSONDecodeError:
                 continue
-            old_name = event.get("old_profile") or "none"
-            new_name = event.get("new_profile") or "none"
+            old_enabled = ",".join(event.get("old_enabled") or []) or "none"
+            new_enabled = ",".join(event.get("new_enabled") or []) or "none"
+            old_primary = event.get("old_primary") or "none"
+            new_primary = event.get("new_primary") or "none"
             print(
-                f"{event.get('timestamp', '?')} {event.get('actor', '?')} "
-                f"{event.get('action', '?')} {old_name} -> {new_name} {event.get('outcome', '?')}",
+                f"{event.get('timestamp', '?')} {event.get('actor', '?')} {event.get('action', '?')} "
+                f"primary {old_primary} -> {new_primary}; enabled {old_enabled} -> {new_enabled}; "
+                f"{event.get('outcome', '?')}",
                 file=self.output,
             )
 
@@ -199,19 +185,30 @@ class MPulseCLI:
                 print("mPulse registry unchanged.", file=self.output)
                 return
             for name, profile in updated.profiles.items():
-                if name not in original.profiles or profile != original.profiles[name]:
+                if profile.enabled and (name not in original.profiles or profile != original.profiles[name]):
                     self.probe(profile)
             self._privileged(["install-registry"], updated_json)
             print("mPulse registry installed.", file=self.output)
         finally:
             temporary_path.unlink(missing_ok=True)
 
-    def switch(self, name: str) -> None:
+    def _known_profile(self, name: str) -> Profile:
         try:
-            self._registry().profile(name)
+            return self._registry().profile(name)
         except RegistryError as exc:
             raise CLIError(str(exc)) from exc
-        self._privileged(["switch", name])
+
+    def enable(self, name: str) -> None:
+        self._known_profile(name)
+        self._privileged(["enable", name])
+
+    def disable(self, name: str) -> None:
+        self._known_profile(name)
+        self._privileged(["disable", name])
+
+    def set_primary(self, name: str) -> None:
+        self._known_profile(name)
+        self._privileged(["primary", name])
 
     def rollback(self) -> None:
         self._privileged(["rollback"])
@@ -221,17 +218,17 @@ def parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
     subparsers = parser.add_subparsers(dest="command", required=True)
     subparsers.add_parser("list")
-    subparsers.add_parser("current")
     subparsers.add_parser("verify")
     subparsers.add_parser("history")
-    switch_parser = subparsers.add_parser("switch")
-    switch_parser.add_argument("profile")
+    subparsers.add_parser("edit")
+    for command in ("enable", "disable", "primary"):
+        command_parser = subparsers.add_parser(command)
+        command_parser.add_argument("profile")
     subparsers.add_parser("rollback")
     registry_parser = subparsers.add_parser("registry")
     registry_subparsers = registry_parser.add_subparsers(dest="registry_command", required=True)
     validate_parser = registry_subparsers.add_parser("validate")
     validate_parser.add_argument("path", type=Path)
-    registry_subparsers.add_parser("edit")
     return parser.parse_args(argv)
 
 
@@ -241,20 +238,22 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     try:
         if args.command == "list":
             cli.list_profiles()
-        elif args.command == "current":
-            cli.show_current()
         elif args.command == "verify":
             cli.verify()
         elif args.command == "history":
             cli.show_history()
-        elif args.command == "switch":
-            cli.switch(args.profile)
+        elif args.command == "edit":
+            cli.edit_registry()
+        elif args.command == "enable":
+            cli.enable(args.profile)
+        elif args.command == "disable":
+            cli.disable(args.profile)
+        elif args.command == "primary":
+            cli.set_primary(args.profile)
         elif args.command == "rollback":
             cli.rollback()
-        elif args.registry_command == "validate":
-            cli.validate_registry_file(args.path)
         else:
-            cli.edit_registry()
+            cli.validate_registry_file(args.path)
     except (CLIError, RegistryError) as exc:
         print(str(exc), file=sys.stderr)
         return 2

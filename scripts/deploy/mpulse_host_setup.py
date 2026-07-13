@@ -76,16 +76,14 @@ def render_caddyfile(remote_receipt: dict) -> str:
 """
 
 
-def render_install_script(*, operator_user: str, initial_profile: str) -> str:
+def render_install_script(*, operator_user: str) -> str:
     user = shlex.quote(operator_user)
-    profile = shlex.quote(initial_profile)
     return f"""#!/usr/bin/env bash
 set -euo pipefail
 umask 077
 
 PAYLOAD_DIR="$(cd "$(dirname "$0")" && pwd)"
 OPERATOR_USER={user}
-INITIAL_PROFILE={profile}
 OPERATOR_GROUP={OPERATOR_GROUP}
 REGISTRY_PATH=/etc/opt/virtual-space-trotting/mpulse-profiles.json
 CADDYFILE=/etc/caddy/Caddyfile
@@ -124,10 +122,7 @@ rm -f "${{SUDOERS_CANDIDATE}}"
 install -d -o root -g "${{OPERATOR_GROUP}}" -m 0750 /etc/opt/virtual-space-trotting
 install -o root -g root -m 0644 "${{PAYLOAD_DIR}}/mpulse-admin.json" /etc/opt/virtual-space-trotting/mpulse-admin.json
 if [[ -f "${{REGISTRY_PATH}}" ]]; then
-  if ! cmp -s "${{PAYLOAD_DIR}}/mpulse-profiles.json" "${{REGISTRY_PATH}}"; then
-    echo "Existing mPulse registry differs; use vst-mpulse registry edit instead of reinstalling." >&2
-    exit 2
-  fi
+  echo "Existing mPulse registry preserved; use vst-mpulse edit for profile changes."
 else
   install -o root -g "${{OPERATOR_GROUP}}" -m 0640 "${{PAYLOAD_DIR}}/mpulse-profiles.json" "${{REGISTRY_PATH}}"
 fi
@@ -140,9 +135,16 @@ if ! caddy validate --config "${{CADDYFILE}}" --adapter caddyfile || ! systemctl
   exit 2
 fi
 
-if ! SUDO_USER="${{OPERATOR_USER}}" /usr/local/lib/virtual-space-trotting/vst-mpulse-admin switch "${{INITIAL_PROFILE}}"; then
-  restore_caddy "${{CADDY_BACKUP}}"
-  exit 2
+if grep -q '"virtual-space-trotting.mpulse-profiles.v1"' "${{REGISTRY_PATH}}"; then
+  if ! SUDO_USER="${{OPERATOR_USER}}" /usr/local/lib/virtual-space-trotting/vst-mpulse-admin migrate-v1; then
+    restore_caddy "${{CADDY_BACKUP}}"
+    exit 2
+  fi
+else
+  if ! SUDO_USER="${{OPERATOR_USER}}" /usr/local/lib/virtual-space-trotting/vst-mpulse-admin publish; then
+    restore_caddy "${{CADDY_BACKUP}}"
+    exit 2
+  fi
 fi
 """
 
@@ -156,12 +158,10 @@ def build_setup_archive(
     *,
     work_dir: Path,
     registry_file: Path,
-    initial_profile: str,
     remote_receipt: dict,
 ) -> Path:
     try:
         registry = parse_registry_text(Path(registry_file).read_text(encoding="utf-8"))
-        registry.profile(initial_profile)
     except (OSError, RegistryError) as exc:
         raise ValueError(f"Invalid mPulse registry: {exc}") from exc
 
@@ -181,10 +181,7 @@ def build_setup_archive(
     _write_payload(payload_dir / "Caddyfile", render_caddyfile(remote_receipt), 0o600)
     _write_payload(
         payload_dir / "install.sh",
-        render_install_script(
-            operator_user=remote_receipt["ssh"]["user"],
-            initial_profile=initial_profile,
-        ),
+        render_install_script(operator_user=remote_receipt["ssh"]["user"]),
         0o700,
     )
 
@@ -244,9 +241,11 @@ def parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
     subparsers = parser.add_subparsers(dest="command", required=True)
     install_parser = subparsers.add_parser("install")
     install_parser.add_argument("--registry-file", type=Path, required=True)
-    install_parser.add_argument("--initial-profile", required=True)
-    for command in ("list", "current", "verify"):
+    for command in ("list", "verify"):
         subparsers.add_parser(command)
+    for command in ("enable", "disable", "primary"):
+        command_parser = subparsers.add_parser(command)
+        command_parser.add_argument("profile")
     return parser.parse_args(argv)
 
 
@@ -254,13 +253,15 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     args = parse_args(argv)
     receipt = select_remote(args.name, Path(args.env_file), Path(args.receipts_dir))
     if args.command != "install":
-        return run_operator_command(receipt, [args.command])
+        command = [args.command]
+        if hasattr(args, "profile"):
+            command.append(args.profile)
+        return run_operator_command(receipt, command)
     try:
         with tempfile.TemporaryDirectory(prefix="vst-mpulse-host-setup-") as temp_dir:
             archive = build_setup_archive(
                 work_dir=Path(temp_dir),
                 registry_file=args.registry_file,
-                initial_profile=args.initial_profile,
                 remote_receipt=receipt,
             )
             result = run_remote_install(receipt, archive)

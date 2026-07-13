@@ -17,7 +17,7 @@ from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Iterator, Optional, Sequence
-from urllib.parse import urlsplit
+from urllib.parse import urlencode, urlsplit
 
 try:
     from scripts.mpulse_profiles import (
@@ -68,6 +68,54 @@ def default_probe(profile: Profile) -> None:
         raise AdminError(f"Boomerang endpoint probe failed for profile {profile.name!r}: {exc}") from exc
     if content_type not in {"application/javascript", "text/javascript"} and b"BOOMR" not in body:
         raise AdminError(f"Boomerang endpoint for profile {profile.name!r} did not return JavaScript")
+
+
+def make_profile_probe(public_base_url: str) -> Callable[[Profile], None]:
+    public_host = urlsplit(public_base_url).hostname
+    if not public_host:
+        raise AdminError("Administrator public_base_url must contain a hostname")
+
+    def probe(profile: Profile) -> None:
+        default_probe(profile)
+        query = urlencode({"key": profile.api_key, "d": public_host, "acao": ""})
+        request = urllib.request.Request(
+            f"{profile.config_url}?{query}",
+            headers={
+                "Accept": "application/json",
+                "User-Agent": (
+                    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+                    "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36"
+                ),
+            },
+        )
+        try:
+            with urllib.request.urlopen(request, timeout=10) as response:
+                payload = json.loads(response.read(65536))
+        except Exception as exc:
+            raise AdminError(
+                f"mPulse configuration probe failed for profile {profile.name!r}: {exc}"
+            ) from exc
+        required_strings = ("h.d", "h.cr", "session_id", "beacon_url")
+        if (
+            not isinstance(payload, dict)
+            or payload.get("h.key") != profile.api_key
+            or not isinstance(payload.get("h.t"), (int, float))
+            or any(not isinstance(payload.get(field), str) or not payload[field] for field in required_strings)
+        ):
+            raise AdminError(f"mPulse configuration for profile {profile.name!r} is incomplete")
+        beacon_url = payload["beacon_url"]
+        collector = urlsplit(f"https:{beacon_url}" if beacon_url.startswith("//") else beacon_url)
+        if (
+            collector.scheme != "https"
+            or not collector.hostname
+            or collector.username is not None
+            or collector.password is not None
+            or collector.query
+            or collector.fragment
+        ):
+            raise AdminError(f"mPulse configuration for profile {profile.name!r} returned an unsafe collector")
+
+    return probe
 
 
 def make_public_verifier(public_base_url: str) -> Callable[[Registry], None]:
@@ -487,7 +535,10 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     args = parse_args(argv)
     try:
         public_base_url = _load_public_base_url(DEFAULT_ADMIN_CONFIG_PATH)
-        admin = MPulseAdmin(verify=make_public_verifier(public_base_url))
+        admin = MPulseAdmin(
+            probe=make_profile_probe(public_base_url),
+            verify=make_public_verifier(public_base_url),
+        )
         actor = os.environ.get("SUDO_USER") or os.environ.get("USER") or "unknown"
         if args.command == "install-registry":
             admin.install_registry(sys.stdin.read(), actor=actor)

@@ -3,8 +3,10 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
-from scripts.deploy.vst_mpulse_admin import AdminError, MPulseAdmin
+from scripts.deploy.vst_mpulse_admin import AdminError, MPulseAdmin, make_profile_probe
+from scripts.mpulse_profiles import parse_registry_text
 
 
 KEY = "ABCDE-FGHIJ-KLMNO-PQRST-UVWXY"
@@ -96,6 +98,47 @@ class MPulseAdminTests(unittest.TestCase):
         self.assertEqual((self.public_dir / "mpulse-config.js").stat().st_mode & 0o777, 0o640)
         self.assertEqual(self.audits[-1]["action"], "install-registry")
         self.assertNotIn(KEY, json.dumps(self.audits))
+
+    @patch("scripts.deploy.vst_mpulse_admin.urllib.request.urlopen")
+    def test_profile_probe_checks_script_and_tenant_configuration(self, urlopen) -> None:
+        class Headers:
+            def get_content_type(self):
+                return "application/javascript"
+
+        class Response:
+            status = 200
+            headers = Headers()
+
+            def __init__(self, body: bytes):
+                self.body = body
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_args):
+                return None
+
+            def read(self, _limit=None):
+                return self.body
+
+        config = {
+            "h.key": KEY,
+            "h.d": "site.example",
+            "h.t": 123,
+            "h.cr": "crumb",
+            "session_id": "session",
+            "beacon_url": "//collector.akstat.io/",
+        }
+        urlopen.side_effect = [Response(b"window.BOOMR = {};"), Response(json.dumps(config).encode())]
+        item = parse_registry_text(registry_text(names=("one",))).primary_profile
+
+        make_profile_probe("https://site.example")(item)
+
+        requests = [call.args[0].full_url for call in urlopen.call_args_list]
+        self.assertEqual(requests[0], item.script_url)
+        self.assertIn("https://one.example.com/api/config.json?", requests[1])
+        self.assertIn("key=ABCDE-FGHIJ-KLMNO-PQRST-UVWXY", requests[1])
+        self.assertIn("d=site.example", requests[1])
 
     def test_enable_probes_and_publishes_the_new_destination(self) -> None:
         self.install()

@@ -1,4 +1,4 @@
-.PHONY: help setup test test-unit test-site test-runtime test-code-quality test-mpulse-profiles test-mpulse-admin test-mpulse-cli test-mpulse-host content-corpus preview-imagery site-build build-runtime build bundle prepare-linode-host deploy-linode-one-shot remote-use remote-update remote-status remote-logs remote-start remote-stop remote-open-site remote-install-mpulse-admin remote-mpulse-list remote-mpulse-current remote-mpulse-verify
+.PHONY: help setup test test-unit test-site test-runtime test-code-quality test-mpulse-profiles test-mpulse-admin test-mpulse-cli test-mpulse-host content-corpus preview-imagery site-build build-runtime build bundle prepare-linode-host deploy-linode-one-shot remote-use remote-update remote-status remote-logs remote-start remote-stop remote-open-site remote-install-mpulse-admin remote-mpulse-list remote-mpulse-enable remote-mpulse-disable remote-mpulse-primary remote-mpulse-verify
 
 .DEFAULT_GOAL := help
 
@@ -24,8 +24,8 @@ help:
 	@printf '%s\n' '  make deploy-linode-one-shot Create/attach Linode and install the Spin service.'
 	@printf '%s\n' '  make remote-use REMOTE=x   Select a remote receipt.'
 	@printf '%s\n' '  make remote-update         Ship committed HEAD to the selected remote.'
-	@printf '%s\n' '  make remote-install-mpulse-admin MPULSE_REGISTRY_FILE=x MPULSE_PROFILE=x'
-	@printf '%s\n' '  make remote-mpulse-list|remote-mpulse-current|remote-mpulse-verify'
+	@printf '%s\n' '  make remote-install-mpulse-admin MPULSE_REGISTRY_FILE=x'
+	@printf '%s\n' '  make remote-mpulse-list|remote-mpulse-enable|remote-mpulse-disable|remote-mpulse-primary|remote-mpulse-verify'
 	@printf '%s\n' '  make remote-status|remote-logs|remote-start|remote-stop|remote-open-site'
 
 setup:
@@ -143,12 +143,11 @@ remote-open-site:
 
 remote-install-mpulse-admin:
 	@test -n "$(MPULSE_REGISTRY_FILE)" || (printf '%s\n' 'MPULSE_REGISTRY_FILE=<path> is required.' >&2; exit 2)
-	@test -n "$(MPULSE_PROFILE)" || (printf '%s\n' 'MPULSE_PROFILE=<name> is required.' >&2; exit 2)
 	$(PYTHON) scripts/deploy/mpulse_host_setup.py \
 		--env-file "$(ENV_LOCAL)" \
 		--receipts-dir "$(REMOTE_RECEIPTS_DIR)" \
 		$(if $(REMOTE),--name "$(REMOTE)",) \
-		install --registry-file "$(MPULSE_REGISTRY_FILE)" --initial-profile "$(MPULSE_PROFILE)"
+		install --registry-file "$(MPULSE_REGISTRY_FILE)"
 
 remote-mpulse-list:
 	$(PYTHON) scripts/deploy/mpulse_host_setup.py \
@@ -156,11 +155,26 @@ remote-mpulse-list:
 		--receipts-dir "$(REMOTE_RECEIPTS_DIR)" \
 		$(if $(REMOTE),--name "$(REMOTE)",) list
 
-remote-mpulse-current:
+remote-mpulse-enable:
+	@test -n "$(MPULSE_PROFILE)" || (printf '%s\n' 'MPULSE_PROFILE=<name> is required.' >&2; exit 2)
 	$(PYTHON) scripts/deploy/mpulse_host_setup.py \
 		--env-file "$(ENV_LOCAL)" \
 		--receipts-dir "$(REMOTE_RECEIPTS_DIR)" \
-		$(if $(REMOTE),--name "$(REMOTE)",) current
+		$(if $(REMOTE),--name "$(REMOTE)",) enable "$(MPULSE_PROFILE)"
+
+remote-mpulse-disable:
+	@test -n "$(MPULSE_PROFILE)" || (printf '%s\n' 'MPULSE_PROFILE=<name> is required.' >&2; exit 2)
+	$(PYTHON) scripts/deploy/mpulse_host_setup.py \
+		--env-file "$(ENV_LOCAL)" \
+		--receipts-dir "$(REMOTE_RECEIPTS_DIR)" \
+		$(if $(REMOTE),--name "$(REMOTE)",) disable "$(MPULSE_PROFILE)"
+
+remote-mpulse-primary:
+	@test -n "$(MPULSE_PROFILE)" || (printf '%s\n' 'MPULSE_PROFILE=<name> is required.' >&2; exit 2)
+	$(PYTHON) scripts/deploy/mpulse_host_setup.py \
+		--env-file "$(ENV_LOCAL)" \
+		--receipts-dir "$(REMOTE_RECEIPTS_DIR)" \
+		$(if $(REMOTE),--name "$(REMOTE)",) primary "$(MPULSE_PROFILE)"
 
 remote-mpulse-verify:
 	$(PYTHON) scripts/deploy/mpulse_host_setup.py \

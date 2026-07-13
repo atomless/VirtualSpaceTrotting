@@ -134,8 +134,8 @@ class LinodeOneShotTests(unittest.TestCase):
         self.assertEqual(rc, 0)
         self.assertNotIn("boomerang_api_key", build_release.call_args.kwargs)
 
-    def test_mPulse_initialization_requires_registry_and_profile_together(self) -> None:
-        with self.assertRaisesRegex(SystemExit, "must be supplied together"):
+    def test_mPulse_initialization_requires_an_https_public_base_url(self) -> None:
+        with self.assertRaisesRegex(SystemExit, "explicit HTTPS"):
             deploy.main(
                 [
                     "--linode-token",
@@ -259,7 +259,7 @@ class LinodeOneShotTests(unittest.TestCase):
         remote_receipt = json.loads((self.remote_receipts_dir / "prod.json").read_text(encoding="utf-8"))
         self.assertEqual(remote_receipt["runtime"]["public_base_url"], "https://imaginary.example.com")
 
-    def test_explicit_mPulse_registry_initializes_host_after_deploy(self) -> None:
+    def test_explicit_mPulse_v2_registry_initializes_host_after_deploy(self) -> None:
         self.env_file.write_text("LINODE_TOKEN=stored-token\n", encoding="utf-8")
         registry_path = self.temp_dir / "profiles.json"
         registry_path.write_text("{}\n", encoding="utf-8")
@@ -296,14 +296,12 @@ class LinodeOneShotTests(unittest.TestCase):
                     "https://imaginary.example.com",
                     "--mpulse-registry-file",
                     str(registry_path),
-                    "--mpulse-profile",
-                    "dev-alma",
                 ]
             )
 
         self.assertEqual(rc, 0)
         self.assertEqual(build_mpulse_setup.call_args.kwargs["registry_file"], registry_path)
-        self.assertEqual(build_mpulse_setup.call_args.kwargs["initial_profile"], "dev-alma")
+        self.assertNotIn("initial_profile", build_mpulse_setup.call_args.kwargs)
         run_mpulse_install.assert_called_once_with(unittest.mock.ANY, setup_archive)
 
 

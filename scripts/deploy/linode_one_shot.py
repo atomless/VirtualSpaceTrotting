@@ -78,7 +78,6 @@ def parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
     parser.add_argument("--public-base-url", help="Canonical public base URL")
     parser.add_argument("--public-port", type=int, default=DEFAULT_PUBLIC_PORT)
     parser.add_argument("--mpulse-registry-file", type=Path)
-    parser.add_argument("--mpulse-profile")
     return parser.parse_args(argv)
 
 
@@ -230,8 +229,6 @@ def provision_or_inspect_instance(
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
     args = parse_args(argv)
-    if bool(args.mpulse_registry_file) != bool(args.mpulse_profile):
-        raise SystemExit("--mpulse-registry-file and --mpulse-profile must be supplied together.")
     if args.mpulse_registry_file and not (args.public_base_url or "").startswith("https://"):
         raise SystemExit("mPulse host initialization requires an explicit HTTPS --public-base-url.")
     env_file = Path(args.env_file).expanduser().resolve()
@@ -286,7 +283,6 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 mpulse_archive = build_setup_archive(
                     work_dir=work_dir,
                     registry_file=args.mpulse_registry_file,
-                    initial_profile=args.mpulse_profile,
                     remote_receipt=transient_receipt,
                 )
             except ValueError as exc:

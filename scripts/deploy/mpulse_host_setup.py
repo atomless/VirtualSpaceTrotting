@@ -86,9 +86,13 @@ PAYLOAD_DIR="$(cd "$(dirname "$0")" && pwd)"
 OPERATOR_USER={user}
 OPERATOR_GROUP={OPERATOR_GROUP}
 REGISTRY_PATH=/etc/opt/virtual-space-trotting/mpulse-profiles.json
+PUBLIC_CONFIG_PATH=/var/opt/virtual-space-trotting/mpulse/public/mpulse-config.js
 CADDYFILE=/etc/caddy/Caddyfile
 CADDY_BACKUP=/etc/caddy/Caddyfile.vst-mpulse-backup
 SUDOERS_CANDIDATE=/etc/sudoers.d/.vst-mpulse.candidate
+BACKUP_DIR="$(mktemp -d /tmp/vst-mpulse-install.XXXXXX)"
+CADDY_CHANGED=0
+trap 'rm -rf -- "${{BACKUP_DIR}}"' EXIT
 
 restore_caddy() {{
   local backup="$1"
@@ -98,6 +102,69 @@ restore_caddy() {{
     systemctl reload caddy
   fi
 }}
+
+backup_file() {{
+  local source="$1"
+  local name="$2"
+  if [[ -e "${{source}}" ]]; then
+    cp -a -- "${{source}}" "${{BACKUP_DIR}}/${{name}}"
+  else
+    : > "${{BACKUP_DIR}}/${{name}}.absent"
+  fi
+}}
+
+restore_file() {{
+  local name="$1"
+  local target="$2"
+  if [[ -e "${{BACKUP_DIR}}/${{name}}" ]]; then
+    rm -f -- "${{target}}"
+    cp -a -- "${{BACKUP_DIR}}/${{name}}" "${{target}}"
+  else
+    rm -f -- "${{target}}"
+  fi
+}}
+
+restore_installation() {{
+  restore_file vst-mpulse /usr/local/bin/vst-mpulse || true
+  restore_file vst-mpulse-admin /usr/local/lib/virtual-space-trotting/vst-mpulse-admin || true
+  restore_file vst-mpulse-admin-py /usr/local/lib/virtual-space-trotting/vst_mpulse_admin.py || true
+  restore_file mpulse-profiles-py /usr/local/lib/virtual-space-trotting/mpulse_profiles.py || true
+  restore_file tmpfiles /etc/tmpfiles.d/vst-mpulse.conf || true
+  restore_file sudoers /etc/sudoers.d/vst-mpulse || true
+  restore_file admin-config /etc/opt/virtual-space-trotting/mpulse-admin.json || true
+  restore_file registry "${{REGISTRY_PATH}}" || true
+  restore_file public-config "${{PUBLIC_CONFIG_PATH}}" || true
+  rm -f -- "${{SUDOERS_CANDIDATE}}"
+  if [[ -f /etc/sudoers.d/vst-mpulse ]]; then
+    visudo -cf /etc/sudoers.d/vst-mpulse >/dev/null || true
+  fi
+}}
+
+rollback_on_exit() {{
+  local status=$?
+  trap - EXIT
+  if [[ "${{status}}" -ne 0 ]]; then
+    if [[ "${{CADDY_CHANGED}}" = "1" ]]; then
+      restore_caddy "${{CADDY_BACKUP}}" || true
+    fi
+    restore_installation
+  fi
+  rm -rf -- "${{BACKUP_DIR}}"
+  exit "${{status}}"
+}}
+
+caddy validate --config "${{PAYLOAD_DIR}}/Caddyfile" --adapter caddyfile
+
+backup_file /usr/local/bin/vst-mpulse vst-mpulse
+backup_file /usr/local/lib/virtual-space-trotting/vst-mpulse-admin vst-mpulse-admin
+backup_file /usr/local/lib/virtual-space-trotting/vst_mpulse_admin.py vst-mpulse-admin-py
+backup_file /usr/local/lib/virtual-space-trotting/mpulse_profiles.py mpulse-profiles-py
+backup_file /etc/tmpfiles.d/vst-mpulse.conf tmpfiles
+backup_file /etc/sudoers.d/vst-mpulse sudoers
+backup_file /etc/opt/virtual-space-trotting/mpulse-admin.json admin-config
+backup_file "${{REGISTRY_PATH}}" registry
+backup_file "${{PUBLIC_CONFIG_PATH}}" public-config
+trap rollback_on_exit EXIT
 
 getent passwd "${{OPERATOR_USER}}" >/dev/null
 if ! getent group "${{OPERATOR_GROUP}}" >/dev/null; then
@@ -127,22 +194,19 @@ else
   install -o root -g "${{OPERATOR_GROUP}}" -m 0640 "${{PAYLOAD_DIR}}/mpulse-profiles.json" "${{REGISTRY_PATH}}"
 fi
 
-caddy validate --config "${{PAYLOAD_DIR}}/Caddyfile" --adapter caddyfile
 install -o root -g root -m 0644 "${{CADDYFILE}}" "${{CADDY_BACKUP}}"
+CADDY_CHANGED=1
 install -o root -g root -m 0644 "${{PAYLOAD_DIR}}/Caddyfile" "${{CADDYFILE}}"
 if ! caddy validate --config "${{CADDYFILE}}" --adapter caddyfile || ! systemctl reload caddy; then
-  restore_caddy "${{CADDY_BACKUP}}"
   exit 2
 fi
 
 if grep -q '"virtual-space-trotting.mpulse-profiles.v1"' "${{REGISTRY_PATH}}"; then
   if ! SUDO_USER="${{OPERATOR_USER}}" /usr/local/lib/virtual-space-trotting/vst-mpulse-admin migrate-v1; then
-    restore_caddy "${{CADDY_BACKUP}}"
     exit 2
   fi
 else
   if ! SUDO_USER="${{OPERATOR_USER}}" /usr/local/lib/virtual-space-trotting/vst-mpulse-admin publish; then
-    restore_caddy "${{CADDY_BACKUP}}"
     exit 2
   fi
 fi

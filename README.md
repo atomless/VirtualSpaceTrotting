@@ -205,7 +205,7 @@ The page uses Akamai's documented non-blocking loader snippet version 14. Caddy 
 
 On each page load, the unchanged loader reads the named primary, composes its paired Boomerang script URL, and loads that tenant's build. That one runtime supplies the plugins, measurements, and completed beacon payload. The fanout module obtains fresh collector configuration for each enabled secondary and mirrors the finalized payload with that tenant's key, domain, timestamp, crumb, and session identity. The primary is not duplicated by fanout.
 
-Secondary delivery is best effort and isolated per destination: one unavailable tenant does not block the primary or other tenants. Tenant configuration is refreshed every five minutes while the last valid configuration remains usable. Each enabled tenant must define compatible custom dimensions, metrics, and timers if those values are to have the same meaning everywhere. Network and browser delivery rules mean exact cross-tenant counts can differ, and beacon/ingestion volume grows with the number of enabled profiles.
+Secondary delivery is best effort and isolated per destination: one unavailable tenant does not block the primary or other tenants. Tenant configuration is refreshed every five minutes while the last valid configuration remains usable within its advertised cache lifetime. An expired configuration is not used; fanout refreshes it and holds new beacons only in the bounded queue. Each enabled tenant must define compatible custom dimensions, metrics, and timers if those values are to have the same meaning everywhere. Network and browser delivery rules mean exact cross-tenant counts can differ, and beacon/ingestion volume grows with the number of enabled profiles.
 
 ### Non-Page-Load Beacons
 

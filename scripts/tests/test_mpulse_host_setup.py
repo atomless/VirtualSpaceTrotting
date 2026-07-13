@@ -1,4 +1,5 @@
 import json
+import subprocess
 import tarfile
 import tempfile
 import unittest
@@ -99,6 +100,17 @@ class MPulseHostSetupTests(unittest.TestCase):
         self.assertIn("visudo -cf", script)
         self.assertIn("systemd-tmpfiles --create", script)
 
+    def test_install_script_has_valid_bash_syntax(self) -> None:
+        result = subprocess.run(
+            ["bash", "-n"],
+            input=render_install_script(operator_user="vst"),
+            text=True,
+            capture_output=True,
+            check=False,
+        )
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+
     def test_install_script_preserves_existing_registry_and_migrates_or_publishes(self) -> None:
         script = render_install_script(operator_user="vst")
 
@@ -119,6 +131,12 @@ class MPulseHostSetupTests(unittest.TestCase):
         self.assertIn('caddy validate --config "${CADDYFILE}" --adapter caddyfile', script)
         self.assertIn("systemctl reload caddy", script)
         self.assertIn('restore_caddy "${CADDY_BACKUP}"', script)
+        self.assertIn('BACKUP_DIR="$(mktemp -d /tmp/vst-mpulse-install.XXXXXX)"', script)
+        self.assertIn('backup_file /usr/local/bin/vst-mpulse vst-mpulse', script)
+        self.assertIn('backup_file "${REGISTRY_PATH}" registry', script)
+        self.assertIn('backup_file "${PUBLIC_CONFIG_PATH}" public-config', script)
+        self.assertIn("restore_installation", script)
+        self.assertIn("trap rollback_on_exit EXIT", script)
 
     def test_sudoers_exposes_only_closed_fanout_mutation_commands(self) -> None:
         sudoers = (TEMPLATES_DIR / "vst-mpulse-sudoers").read_text(encoding="utf-8")

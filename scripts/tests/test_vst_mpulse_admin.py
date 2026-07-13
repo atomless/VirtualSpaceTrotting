@@ -105,6 +105,9 @@ class MPulseAdminTests(unittest.TestCase):
             def get_content_type(self):
                 return "application/javascript"
 
+            def get(self, name, default=None):
+                return "*" if name.lower() == "access-control-allow-origin" else default
+
         class Response:
             status = 200
             headers = Headers()
@@ -139,6 +142,61 @@ class MPulseAdminTests(unittest.TestCase):
         self.assertIn("https://one.example.com/api/config.json?", requests[1])
         self.assertIn("key=ABCDE-FGHIJ-KLMNO-PQRST-UVWXY", requests[1])
         self.assertIn("d=site.example", requests[1])
+
+    @patch("scripts.deploy.vst_mpulse_admin.urllib.request.urlopen")
+    def test_profile_probe_rejects_config_for_another_domain_or_invalid_timestamp(self, urlopen) -> None:
+        class Headers:
+            def get_content_type(self):
+                return "application/javascript"
+
+            def get(self, name, default=None):
+                return "*" if name.lower() == "access-control-allow-origin" else default
+
+        class Response:
+            status = 200
+            headers = Headers()
+
+            def __init__(self, body: bytes):
+                self.body = body
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_args):
+                return None
+
+            def read(self, _limit=None):
+                return self.body
+
+        item = parse_registry_text(registry_text(names=("one",))).primary_profile
+        base_config = {
+            "h.key": KEY,
+            "h.d": "site.example",
+            "h.t": 123,
+            "h.cr": "crumb",
+            "session_id": "session",
+            "beacon_url": "//collector.akstat.io/",
+        }
+
+        for override in ({"h.d": "other.example"}, {"h.t": True}):
+            with self.subTest(override=override):
+                config = {**base_config, **override}
+                urlopen.side_effect = [
+                    Response(b"window.BOOMR = {};"),
+                    Response(json.dumps(config).encode()),
+                ]
+                with self.assertRaises(AdminError):
+                    make_profile_probe("https://site.example")(item)
+
+        class NoCorsHeaders(Headers):
+            def get(self, name, default=None):
+                return default
+
+        no_cors_response = Response(json.dumps(base_config).encode())
+        no_cors_response.headers = NoCorsHeaders()
+        urlopen.side_effect = [Response(b"window.BOOMR = {};"), no_cors_response]
+        with self.assertRaises(AdminError):
+            make_profile_probe("https://site.example")(item)
 
     def test_enable_probes_and_publishes_the_new_destination(self) -> None:
         self.install()

@@ -36,6 +36,7 @@ from scripts.deploy.remote_target import (  # noqa: E402
     DEFAULT_SERVICE_NAME,
     build_remote_receipt,
     copy_file_to_remote,
+    rollback_remote_update,
     shell_env_assignments,
     ssh_command_for_operation,
     write_json,
@@ -288,7 +289,12 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             except ValueError as exc:
                 raise SystemExit(str(exc)) from exc
             if run_remote_install(transient_receipt, mpulse_archive) != 0:
-                raise SystemExit("Remote mPulse administration setup failed.")
+                rollback_result = rollback_remote_update(transient_receipt)
+                if rollback_result == 0:
+                    raise SystemExit("Remote mPulse administration setup failed; application rollback attempted.")
+                raise SystemExit(
+                    "Remote mPulse administration setup failed, and application rollback was unavailable."
+                )
 
     deployed_at = utc_now_iso()
     commit = str(metadata.get("commit") or "")

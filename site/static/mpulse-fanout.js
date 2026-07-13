@@ -2,6 +2,7 @@
   "use strict";
 
   var CONFIG_REFRESH_MS = 5 * 60 * 1000;
+  var DEFAULT_CONFIG_TTL_MS = 15 * 60 * 1000;
   var MAX_QUEUE_AGE_MS = 30 * 1000;
   var MAX_QUEUE_LENGTH = 25;
   var API_KEY_PATTERN = /^[A-Za-z0-9]{5}(?:-[A-Za-z0-9]{5}){4}$/;
@@ -68,7 +69,7 @@
     url.searchParams.set("acao", "");
     if (currentConfig) {
       url.searchParams.set("r", String(currentConfig.timestamp));
-      url.searchParams.set("bcn", currentConfig.collector);
+      url.searchParams.set("bcn", currentConfig.beaconUrl);
     }
     return url.toString();
   }
@@ -116,6 +117,7 @@
 
     return {
       apiKey: profile.apiKey,
+      beaconUrl: payload.beacon_url,
       collector: collector,
       crumb: payload["h.cr"],
       domain: payload["h.d"],
@@ -124,13 +126,25 @@
     };
   }
 
+  function configLifetime(response) {
+    if (!response.headers || typeof response.headers.get !== "function") {
+      return DEFAULT_CONFIG_TTL_MS;
+    }
+    var cacheControl = response.headers.get("Cache-Control") || "";
+    var match = /(?:^|,)\s*max-age\s*=\s*(\d+)/i.exec(cacheControl);
+    return match ? Number(match[1]) * 1000 : DEFAULT_CONFIG_TTL_MS;
+  }
+
   function sessionSuffix(beacon) {
     if (typeof beacon["rt.si"] === "string") {
       var separator = beacon["rt.si"].lastIndexOf("-");
       if (separator >= 0) return beacon["rt.si"].slice(separator);
     }
     if (beacon["rt.ss"] !== undefined && beacon["rt.ss"] !== null) {
-      return "-" + String(beacon["rt.ss"]);
+      var sessionStart = Number(beacon["rt.ss"]);
+      if (isFinite(sessionStart)) {
+        return "-" + Math.round(sessionStart / 1000).toString(36);
+      }
     }
     return "";
   }
@@ -176,6 +190,7 @@
         name: profile.name,
         profile: profile,
         queue: [],
+        refreshing: false,
         state: "loading",
         timer: null
       };
@@ -255,9 +270,15 @@
 
     function mirror(beacon) {
       states.forEach(function mirrorToProfile(state) {
-        if (state.config) {
+        if (state.config && state.config.expiresAt > now()) {
           send(state, beacon || {});
-        } else if (state.state === "loading") {
+          return;
+        }
+        if (state.config && !state.refreshing) {
+          state.state = "loading";
+          load(state);
+        }
+        if (state.state === "loading" || state.state === "unavailable") {
           queue(state, beacon || {});
         }
       });
@@ -283,10 +304,20 @@
     }
 
     function load(state) {
+      if (state.refreshing) return;
+      state.refreshing = true;
+      if (state.timer !== null) {
+        target.clearTimeout(state.timer);
+        state.timer = null;
+      }
+      if (!state.config || state.config.expiresAt <= now()) state.state = "loading";
+
       if (!capturedFetch) {
-        state.state = state.config ? "ready" : "failed";
+        if (!state.config || state.config.expiresAt <= now()) state.config = null;
+        state.state = state.config ? "ready" : "unavailable";
         state.lastError = "configuration";
         state.lastRefresh = "failed";
+        state.refreshing = false;
         scheduleRefresh(state);
         return;
       }
@@ -301,11 +332,15 @@
           if (!response || response.ok === false || typeof response.json !== "function") {
             throw new Error("invalid response");
           }
-          return response.json();
+          var lifetime = configLifetime(response);
+          return response.json().then(function retainLifetime(payload) {
+            return { lifetime: lifetime, payload: payload };
+          });
         })
-        .then(function acceptConfig(payload) {
-          var parsed = tenantConfig(payload, state.profile, hostname);
+        .then(function acceptConfig(result) {
+          var parsed = tenantConfig(result.payload, state.profile, hostname);
           if (!parsed) throw new Error("invalid configuration");
+          parsed.expiresAt = now() + result.lifetime;
           state.config = parsed;
           state.state = "ready";
           state.lastError = null;
@@ -313,11 +348,13 @@
           drain(state);
         })
         .catch(function rejectConfig() {
-          state.state = state.config ? "ready" : "failed";
+          if (!state.config || state.config.expiresAt <= now()) state.config = null;
+          state.state = state.config ? "ready" : "unavailable";
           state.lastError = "configuration";
           state.lastRefresh = "failed";
         })
         .then(function scheduleNextRefresh() {
+          state.refreshing = false;
           scheduleRefresh(state);
         });
     }

@@ -20,7 +20,7 @@ The browser loads exactly one Boomerang runtime from the primary profile. That r
 
 For each secondary, fanout shallow-clones the completed payload and replaces only the tenant-specific `h.key`, `h.d`, `h.t`, `h.cr`, and `rt.si` fields. All timing, resource, error, custom, initiator, sequence, and session-start fields remain unchanged. Delivery first uses `navigator.sendBeacon()` with `sb=1`, then captured native Fetch with `keepalive` if necessary. Fanout never sends a duplicate to the primary.
 
-Each secondary has independent state. Configuration requests are strictly validated, collector URLs must be HTTPS without credentials, query, or fragment, pre-configuration queues are FIFO-bounded to 25 beacons and 30 seconds, and configuration refreshes run every five minutes while retaining the last valid value on failure. Diagnostics are frozen and redacted. ResourceTiming tracks every supported initiator type except `beacon`, preventing normal `sendBeacon` mirrors from entering later waterfalls; a keepalive-Fetch fallback remains observable as `fetch`.
+Each secondary has independent state. Configuration requests are strictly validated, collector URLs must be HTTPS without credentials, query, or fragment, pre-configuration queues are FIFO-bounded to 25 beacons and 30 seconds, and configuration refreshes run every five minutes. A failed refresh retains the last valid value only within its advertised cache lifetime; expired configuration is not used and triggers another request. Diagnostics are frozen and redacted. ResourceTiming tracks every supported initiator type except `beacon`, preventing normal `sendBeacon` mirrors from entering later waterfalls; a keepalive-Fetch fallback remains observable as `fetch`.
 
 Operators use `vst-mpulse enable`, `disable`, and `primary`; `list`, `verify`, `edit`, `history`, and snapshot `rollback` remain available. The registry is the complete runtime state. Mutations retain the existing narrow sudo boundary, lock, validation, tenant probing, atomic publication, public verification, sanitized history, bounded backups, and automatic restoration after failed verification. A v1 registry migrates with only its previously selected profile enabled and primary.
 
@@ -50,6 +50,8 @@ Operators use `vst-mpulse enable`, `disable`, and `primary`; `list`, `verify`, `
 ## Rollback
 
 `vst-mpulse rollback` restores the immediately preceding complete v2 registry snapshot and republishes its generated browser configuration. During deployment, v1 state can be migrated but is not silently discarded. Application rollback to the previous exclusive-switching implementation requires restoring compatible host tooling and its saved v1 selection state together; mixing the two contracts is unsupported.
+
+The host installer snapshots the existing CLI, privileged helper, parser, sudoers, administrator configuration, registry, public browser configuration, and Caddy state before changing them, and restores that set after any setup failure. If one-shot deployment has already activated a new application release when mPulse setup fails, it also attempts the existing previous-release directory rollback.
 
 ## Verification
 

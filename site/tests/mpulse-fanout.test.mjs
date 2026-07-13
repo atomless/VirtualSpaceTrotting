@@ -48,8 +48,13 @@ function deferred() {
   return { promise, reject, resolve };
 }
 
-function jsonResponse(payload, { ok = true } = {}) {
+function jsonResponse(payload, { cacheControl = 'max-age=900', ok = true } = {}) {
   return {
+    headers: {
+      get(name) {
+        return name.toLowerCase() === 'cache-control' ? cacheControl : null;
+      }
+    },
     ok,
     json: async () => payload
   };
@@ -218,6 +223,21 @@ test('mirrors a cloned beacon with only tenant identity fields replaced', async 
   assert.equal(mirrored.sb, '1');
 });
 
+test('builds a missing tenant session suffix from base36 session-start seconds', async () => {
+  const fixture = createFixture();
+  fixture.installBoomerang();
+  fixture.window.VST_MPULSE_FANOUT.start(registry(), fixture.window);
+  await settle();
+
+  const sessionStart = 1_512_086_400_000;
+  fixture.subscriptions[0][1]({ 'rt.ss': sessionStart, n: 1 });
+
+  const mirrored = decodeBody(fixture.sendCalls[0][1]);
+  const expectedSuffix = Math.round(sessionStart / 1000).toString(36);
+  assert.equal(mirrored['rt.si'], `session-FFFFF-${expectedSuffix}`);
+  assert.equal(mirrored['rt.ss'], String(sessionStart));
+});
+
 test('falls back to captured native Fetch without calling an instrumented wrapper', async () => {
   const fixture = createFixture({ sendBeacon: () => false });
   fixture.installBoomerang();
@@ -276,8 +296,6 @@ test('retains valid tenant configuration when a refresh fails', async () => {
     fetchImpl: async (url) => {
       request += 1;
       if (request === 1) return jsonResponse(tenantConfig(KEYS.secondary));
-      assert.equal(new URL(url).searchParams.has('r'), true);
-      assert.equal(new URL(url).searchParams.has('bcn'), true);
       throw new Error('refresh unavailable');
     }
   });
@@ -288,11 +306,46 @@ test('retains valid tenant configuration when a refresh fails', async () => {
   assert.equal(fixture.timers[0].delay, 300_000);
   fixture.timers[0].callback();
   await settle();
+  const refreshUrl = new URL(fixture.fetchCalls[1][0]);
+  assert.equal(refreshUrl.searchParams.has('r'), true);
+  assert.equal(refreshUrl.searchParams.get('bcn'), '//collector.example/collect');
   fixture.subscriptions[0][1]({ 'rt.si': 'primary-2', n: 2 });
 
   assert.equal(fixture.sendCalls.length, 1);
   assert.equal(controller.status.profiles[0].state, 'ready');
   assert.equal(controller.status.profiles[0].lastRefresh, 'failed');
+});
+
+test('stops using expired tenant configuration and refreshes queued beacons', async () => {
+  const replacement = deferred();
+  let request = 0;
+  const fixture = createFixture({
+    fetchImpl: async () => {
+      request += 1;
+      if (request === 1) {
+        return jsonResponse(tenantConfig(KEYS.secondary), { cacheControl: 'private, max-age=1' });
+      }
+      return replacement.promise;
+    }
+  });
+  fixture.installBoomerang();
+  const controller = fixture.window.VST_MPULSE_FANOUT.start(registry(), fixture.window);
+  await settle();
+
+  fixture.advance(1_001);
+  fixture.subscriptions[0][1]({ 'rt.si': 'primary-5', n: 5 });
+
+  assert.equal(fixture.sendCalls.length, 0);
+  assert.equal(request, 2);
+  assert.equal(controller.status.profiles[0].state, 'loading');
+  assert.equal(controller.status.profiles[0].queued, 1);
+
+  replacement.resolve(jsonResponse(tenantConfig(KEYS.secondary)));
+  await settle();
+
+  assert.equal(fixture.sendCalls.length, 1);
+  assert.equal(decodeBody(fixture.sendCalls[0][1]).n, '5');
+  assert.equal(controller.status.profiles[0].state, 'ready');
 });
 
 test('rejects unsafe tenant configuration and isolates destinations', async () => {
@@ -319,7 +372,7 @@ test('rejects unsafe tenant configuration and isolates destinations', async () =
   assert.equal(fixture.sendCalls[0][0], 'https://third-collector.example/collect');
   assert.deepEqual(
     controller.status.profiles.map(({ name, state }) => [name, state]),
-    [['secondary', 'failed'], ['third', 'ready']]
+    [['secondary', 'unavailable'], ['third', 'ready']]
   );
 });
 

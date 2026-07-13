@@ -304,6 +304,49 @@ class LinodeOneShotTests(unittest.TestCase):
         self.assertNotIn("initial_profile", build_mpulse_setup.call_args.kwargs)
         run_mpulse_install.assert_called_once_with(unittest.mock.ANY, setup_archive)
 
+    def test_failed_mPulse_setup_rolls_back_the_activated_application(self) -> None:
+        self.env_file.write_text("LINODE_TOKEN=stored-token\n", encoding="utf-8")
+        registry_path = self.temp_dir / "profiles.json"
+        registry_path.write_text("{}\n", encoding="utf-8")
+        setup_archive = self.temp_dir / "mpulse-setup.tar.gz"
+        setup_archive.write_text("setup\n", encoding="utf-8")
+        client = FakeLinodeClient("stored-token")
+
+        with patch.object(deploy, "LinodeApiClient", return_value=client), patch.object(
+            deploy,
+            "ensure_ssh_keypair",
+            return_value=(Path("/tmp/key"), Path("/tmp/key.pub"), "ssh-ed25519 AAAATEST"),
+        ), patch.object(deploy, "wait_for_ssh_ready"), patch.object(
+            deploy,
+            "build_release_bundle",
+            return_value=(self.archive_path, self.metadata_path, {"commit": "deadbeef", "dirty_worktree": False}),
+        ), patch.object(deploy, "write_remote_bootstrap_script", return_value=self.bootstrap_path), patch.object(
+            deploy, "copy_file_to_remote"
+        ), patch.object(deploy, "run_remote_bootstrap", return_value=0), patch.object(
+            deploy, "build_setup_archive", return_value=setup_archive
+        ), patch.object(deploy, "run_remote_install", return_value=1), patch.object(
+            deploy, "rollback_remote_update", return_value=0, create=True
+        ) as rollback:
+            with self.assertRaisesRegex(SystemExit, "rollback attempted"):
+                deploy.main(
+                    [
+                        "--env-file",
+                        str(self.env_file),
+                        "--receipt-output",
+                        str(self.receipt_path),
+                        "--remote-receipts-dir",
+                        str(self.remote_receipts_dir),
+                        "--existing-instance-id",
+                        "456",
+                        "--public-base-url",
+                        "https://imaginary.example.com",
+                        "--mpulse-registry-file",
+                        str(registry_path),
+                    ]
+                )
+
+        rollback.assert_called_once_with(unittest.mock.ANY)
+
 
 if __name__ == "__main__":
     unittest.main()

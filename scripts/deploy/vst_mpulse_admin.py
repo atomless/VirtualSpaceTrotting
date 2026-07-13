@@ -7,6 +7,7 @@ import argparse
 import fcntl
 import hashlib
 import json
+import math
 import os
 import shutil
 import subprocess
@@ -71,9 +72,11 @@ def default_probe(profile: Profile) -> None:
 
 
 def make_profile_probe(public_base_url: str) -> Callable[[Profile], None]:
-    public_host = urlsplit(public_base_url).hostname
-    if not public_host:
-        raise AdminError("Administrator public_base_url must contain a hostname")
+    public_url = urlsplit(public_base_url)
+    public_host = public_url.hostname
+    if public_url.scheme != "https" or not public_host:
+        raise AdminError("Administrator public_base_url must be an HTTPS origin")
+    public_origin = f"{public_url.scheme}://{public_url.netloc}"
 
     def probe(profile: Profile) -> None:
         default_probe(profile)
@@ -82,6 +85,7 @@ def make_profile_probe(public_base_url: str) -> Callable[[Profile], None]:
             f"{profile.config_url}?{query}",
             headers={
                 "Accept": "application/json",
+                "Origin": public_origin,
                 "User-Agent": (
                     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
                     "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36"
@@ -91,15 +95,23 @@ def make_profile_probe(public_base_url: str) -> Callable[[Profile], None]:
         try:
             with urllib.request.urlopen(request, timeout=10) as response:
                 payload = json.loads(response.read(65536))
+                allowed_origin = response.headers.get("Access-Control-Allow-Origin", "")
         except Exception as exc:
             raise AdminError(
                 f"mPulse configuration probe failed for profile {profile.name!r}: {exc}"
             ) from exc
+        if allowed_origin not in {"*", public_origin}:
+            raise AdminError(
+                f"mPulse configuration for profile {profile.name!r} does not allow the public browser origin"
+            )
         required_strings = ("h.d", "h.cr", "session_id", "beacon_url")
         if (
             not isinstance(payload, dict)
             or payload.get("h.key") != profile.api_key
+            or payload.get("h.d") != public_host
             or not isinstance(payload.get("h.t"), (int, float))
+            or isinstance(payload.get("h.t"), bool)
+            or not math.isfinite(payload["h.t"])
             or any(not isinstance(payload.get(field), str) or not payload[field] for field in required_strings)
         ):
             raise AdminError(f"mPulse configuration for profile {profile.name!r} is incomplete")

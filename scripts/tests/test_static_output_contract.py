@@ -81,8 +81,11 @@ class StaticOutputContractTests(unittest.TestCase):
 
         self.assertIn('<script src="/mpulse-config.js"></script>', template)
         self.assertIn('<script src="/mpulse-fanout.js"></script>', template)
+        self.assertIn('<script src="/mpulse-page-context.js"></script>', template)
         self.assertLess(template.index('/mpulse-config.js'), template.index("window.BOOMR_config"))
         self.assertLess(template.index('/mpulse-config.js'), template.index('/mpulse-fanout.js'))
+        self.assertLess(template.index('/mpulse-fanout.js'), template.index('/mpulse-page-context.js'))
+        self.assertLess(template.index('/mpulse-page-context.js'), template.index("window.BOOMR_config"))
         self.assertLess(template.index('/mpulse-fanout.js'), template.index("window.BOOMR.snippetStart"))
         self.assertIn("window.VST_MPULSE_CONFIG", template)
         self.assertIn("Array.isArray(config.profiles)", template)
@@ -103,6 +106,11 @@ class StaticOutputContractTests(unittest.TestCase):
         self.assertIn('link.rel = "preload"', template)
         self.assertIn("iframeLoader(true)", template)
         self.assertNotIn("https://c.go-mpulse.net/boomerang/", template)
+
+    def test_internal_links_inherit_full_document_navigation(self) -> None:
+        template = APP_TEMPLATE.read_text(encoding="utf-8")
+
+        self.assertIn('<body data-sveltekit-reload>', template)
 
     def test_resource_timing_excludes_only_beacon_initiators(self) -> None:
         template = APP_TEMPLATE.read_text(encoding="utf-8")
@@ -141,6 +149,18 @@ class StaticOutputContractTests(unittest.TestCase):
             },
         )
         self.assertNotIn("beacon", tracked_resource_types)
+
+    def test_official_interaction_and_error_plugins_are_configured_for_post_load_events(self) -> None:
+        template = APP_TEMPLATE.read_text(encoding="utf-8")
+
+        self.assertRegex(template, r"Errors:\s*\{[^}]*enabled:\s*true")
+        self.assertRegex(template, r"Errors:\s*\{[^}]*sendAfterOnload:\s*true")
+        self.assertRegex(template, r"Errors:\s*\{[^}]*sendInterval:\s*1000")
+        self.assertRegex(template, r"Errors:\s*\{[^}]*maxErrors:\s*10")
+        self.assertRegex(template, r"Continuity:\s*\{[^}]*afterOnload:\s*true")
+        self.assertRegex(template, r"Continuity:\s*\{[^}]*afterOnloadMaxLength:\s*60000")
+        self.assertRegex(template, r"Continuity:\s*\{[^}]*monitorInteractions:\s*true")
+        self.assertRegex(template, r"Continuity:\s*\{[^}]*monitorStats:\s*false")
 
     def test_boomerang_non_page_load_instrumentation_is_bootstrapped(self) -> None:
         template = APP_TEMPLATE.read_text(encoding="utf-8")

@@ -9,6 +9,7 @@ try {
 }
 
 const {
+  buildFirstInputBeacon,
   buildUnloadBeacon,
   createErrorReporter,
   createFirstInputSender,
@@ -20,6 +21,7 @@ const {
 } = instrumentation;
 
 test('exports the instrumentation helpers', () => {
+  assert.equal(typeof buildFirstInputBeacon, 'function');
   assert.equal(typeof buildUnloadBeacon, 'function');
   assert.equal(typeof createErrorReporter, 'function');
   assert.equal(typeof createFirstInputSender, 'function');
@@ -141,9 +143,21 @@ test('sends first input once and only after the page-load beacon', () => {
   const payloads = [];
   let pageLoadSent = false;
   const boomr = {
+    version: '1.2.3',
+    pageId: 'page1234',
+    beaconsSent: 1,
     hasSentPageLoadBeacon: () => pageLoadSent,
     hrNow: () => 321,
-    sendAll: (payload) => payloads.push(payload)
+    now: () => 5000,
+    getVar: (name) => ({
+      'h.key': 'key',
+      'h.d': 'example.com',
+      'h.cr': 'crumb',
+      'h.t': 100,
+      'h.pg': 'map-detail'
+    }[name]),
+    session: { ID: 'session', start: 4000, length: 1, domain: 'example.com' },
+    sendBeaconData: (payload) => payloads.push(payload)
   };
   const sendFirstInput = createFirstInputSender(boomr);
 
@@ -151,9 +165,38 @@ test('sends first input once and only after the page-load beacon', () => {
   pageLoadSent = true;
   assert.equal(sendFirstInput({ delay: 14 }), true);
   assert.equal(sendFirstInput({ delay: 18 }), false);
-  assert.deepEqual(payloads, [
-    { timers: { FirstInputAll: 14 }, vars: { 'c.ttfi': 321 } }
-  ]);
+  assert.equal(payloads.length, 1);
+  assert.equal(payloads[0]['http.initiator'], 'api_custom_interaction');
+  assert.equal(payloads[0]['c.ttfi'], 321);
+  assert.equal(payloads[0]['et.fid'], 14);
+  assert.equal(payloads[0]['h.key'], 'key');
+  assert.equal(payloads[0]['h.pg'], 'map-detail');
+});
+
+test('builds a first-input API beacon without tenant custom definitions', () => {
+  const boomr = {
+    version: '1.2.3',
+    pageId: 'page1234',
+    beaconsSent: 0,
+    now: () => 5000,
+    hrNow: () => 222,
+    getVar: (name) => ({
+      'h.key': 'key',
+      'h.d': 'example.com',
+      'h.cr': 'crumb',
+      'h.t': 100,
+      'h.pg': 'category'
+    }[name]),
+    session: { ID: 'session', start: 4000, length: 1, domain: 'example.com' }
+  };
+
+  const beacon = buildFirstInputBeacon(boomr, { delay: 9, timeStamp: 111 });
+
+  assert.equal(beacon['http.initiator'], 'api_custom_interaction');
+  assert.equal(beacon['c.ttfi'], 111);
+  assert.equal(beacon['et.fid'], 9);
+  assert.equal(beacon['h.pg'], 'category');
+  assert.equal(beacon.n, 1);
 });
 
 test('builds an unload beacon with session and interaction data', () => {
@@ -162,7 +205,13 @@ test('builds an unload beacon with session and interaction data', () => {
     pageId: 'page1234',
     beaconsSent: 2,
     now: () => 5000,
-    getVar: (name) => ({ 'h.key': 'key', 'h.d': 'example.com', 'h.cr': 'crumb', 'h.t': 100 }[name]),
+    getVar: (name) => ({
+      'h.key': 'key',
+      'h.d': 'example.com',
+      'h.cr': 'crumb',
+      'h.t': 100,
+      'h.pg': 'maps-index'
+    }[name]),
     session: { ID: 'session', start: 4000, length: 2, domain: 'example.com' }
   };
 
@@ -173,6 +222,7 @@ test('builds an unload beacon with session and interaction data', () => {
   assert.equal(beacon['et.fid'], 7);
   assert.equal(beacon['et.inp'], 55);
   assert.equal(beacon['h.key'], 'key');
+  assert.equal(beacon['h.pg'], 'maps-index');
   assert.equal(beacon['rt.si'].startsWith('session-'), true);
   assert.equal(beacon.n, 3);
 });
@@ -202,6 +252,7 @@ function createFakeWindow({ plugins = {} } = {}) {
   const boomrEvents = new FakeEventTarget();
   const responses = [];
   const customBeacons = [];
+  const customTimers = [];
   const errors = [];
   const originalFetch = async () => ({ status: 200 });
   const consoleErrors = [];
@@ -263,11 +314,18 @@ function createFakeWindow({ plugins = {} } = {}) {
     })(),
     hrNow: () => 300,
     hasSentPageLoadBeacon: () => true,
-    getVar: (name) => ({ 'h.key': 'key', 'h.d': 'example.com', 'h.cr': 'crumb', 'h.t': 100 }[name]),
+    getVar: (name) => ({
+      'h.key': 'key',
+      'h.d': 'example.com',
+      'h.cr': 'crumb',
+      'h.t': 100,
+      'h.pg': 'maps-index'
+    }[name]),
     responseEnd: (...args) => responses.push(args),
     subscribe: (...args) => boomrEvents.addEventListener(...args),
     unsubscribe: (...args) => boomrEvents.removeEventListener(...args),
     sendAll: (payload) => customBeacons.push(payload),
+    sendTimer: (...args) => customTimers.push(args),
     sendBeaconData: (payload) => customBeacons.push(payload),
     addError: (message, source) => errors.push([message, source]),
     sendBeacon: () => customBeacons.push({ error: true })
@@ -295,6 +353,7 @@ function createFakeWindow({ plugins = {} } = {}) {
     boomrEvents,
     consoleErrors,
     customBeacons,
+    customTimers,
     errors,
     events,
     originalFetch,
@@ -339,7 +398,7 @@ test('retries an early first input after the page-load beacon', () => {
   const fixture = createFakeWindow();
   let pageLoadSent = false;
   fixture.boomr.hasSentPageLoadBeacon = () => pageLoadSent;
-  fixture.window.BOOMR_EARLY_STATE.firstInput = { delay: 11, type: 'click' };
+  fixture.window.BOOMR_EARLY_STATE.firstInput = { delay: 11, timeStamp: 125, type: 'click' };
 
   const cleanup = installBoomerangInstrumentation(fixture.window);
   assert.equal(fixture.customBeacons.length, 0);
@@ -347,9 +406,10 @@ test('retries an early first input after the page-load beacon', () => {
   pageLoadSent = true;
   fixture.boomrEvents.dispatch('page_load_beacon');
 
-  assert.deepEqual(fixture.customBeacons, [
-    { timers: { FirstInputAll: 11 }, vars: { 'c.ttfi': 300 } }
-  ]);
+  assert.equal(fixture.customBeacons.length, 1);
+  assert.equal(fixture.customBeacons[0]['http.initiator'], 'api_custom_interaction');
+  assert.equal(fixture.customBeacons[0]['c.ttfi'], 125);
+  assert.equal(fixture.customBeacons[0]['et.fid'], 11);
   cleanup();
 });
 
@@ -404,6 +464,7 @@ test('sends unload metrics and ignores BFCache suspension', () => {
   assert.equal(unloads.length, 1);
   assert.equal(unloads[0]['et.fid'], 8);
   assert.equal(unloads[0]['et.inp'], 60);
+  assert.deepEqual(fixture.customTimers, []);
   cleanup();
 });
 

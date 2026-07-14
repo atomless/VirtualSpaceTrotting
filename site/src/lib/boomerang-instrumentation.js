@@ -179,10 +179,7 @@ export function createFirstInputSender(boomr) {
   return function sendFirstInput(input) {
     if (sent || !input || !boomr.hasSentPageLoadBeacon()) return false;
 
-    boomr.sendAll({
-      timers: { FirstInputAll: Math.max(0, Math.ceil(input.delay || 0)) },
-      vars: { 'c.ttfi': boomr.hrNow() }
-    });
+    boomr.sendBeaconData(buildFirstInputBeacon(boomr, input));
     sent = true;
     return true;
   };
@@ -192,7 +189,7 @@ function addFiniteMetric(beacon, name, value) {
   if (Number.isFinite(value)) beacon[name] = value;
 }
 
-export function buildUnloadBeacon(boomr, metrics) {
+function buildApiBeacon(boomr, initiator) {
   const timestamp = boomr.now();
   const beacon = {
     'api.l': 'boomr',
@@ -203,7 +200,7 @@ export function buildUnloadBeacon(boomr, metrics) {
     'h.d': boomr.getVar('h.d'),
     'h.key': boomr.getVar('h.key'),
     'h.t': boomr.getVar('h.t'),
-    'http.initiator': 'api_custom_unload',
+    'http.initiator': initiator,
     n: ++boomr.beaconsSent,
     pid: boomr.pageId,
     'rt.end': timestamp,
@@ -214,6 +211,24 @@ export function buildUnloadBeacon(boomr, metrics) {
     'rt.tstart': timestamp,
     v: boomr.version
   };
+  const pageGroup = boomr.getVar('h.pg');
+  if (typeof pageGroup === 'string' && pageGroup) beacon['h.pg'] = pageGroup;
+  return beacon;
+}
+
+export function buildFirstInputBeacon(boomr, input) {
+  const beacon = buildApiBeacon(boomr, 'api_custom_interaction');
+  addFiniteMetric(
+    beacon,
+    'c.ttfi',
+    Number.isFinite(input?.timeStamp) ? input.timeStamp : boomr.hrNow()
+  );
+  addFiniteMetric(beacon, 'et.fid', Math.max(0, Math.ceil(input?.delay || 0)));
+  return beacon;
+}
+
+export function buildUnloadBeacon(boomr, metrics) {
+  const beacon = buildApiBeacon(boomr, 'api_custom_unload');
 
   addFiniteMetric(beacon, 'c.cls', metrics?.cls);
   addFiniteMetric(beacon, 'et.fid', metrics?.fid);
@@ -437,6 +452,7 @@ function installFirstInput(browserWindow, boomr, cleanups) {
       delay: Number.isFinite(detail?.delay)
         ? detail.delay
         : Math.max(0, (browserWindow.performance?.now?.() || 0) - (detail?.timeStamp || 0)),
+      timeStamp: detail?.timeStamp,
       type: detail?.type
     };
     sendPendingInput();
@@ -464,9 +480,6 @@ function installUnloadAndBFCache(browserWindow, boomr, metrics, cleanups) {
     };
     if (!Object.values(unloadMetrics).some(Number.isFinite)) return;
 
-    if (Number.isFinite(unloadMetrics.inp) && typeof boomr.sendTimer === 'function') {
-      boomr.sendTimer('INPatUnload', unloadMetrics.inp);
-    }
     boomr.sendBeaconData(buildUnloadBeacon(boomr, unloadMetrics));
     unloadSent = true;
   };

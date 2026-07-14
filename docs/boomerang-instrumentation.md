@@ -20,6 +20,8 @@ The primary tenant controls which Boomerang plugins are delivered. VirtualSpaceT
 | `ResourceTiming` | Resource timing data used to describe the page's asset waterfall. |
 | `Memory` | Supported browser memory, storage, and DOM measurements. |
 | `EventTiming` | First-input and interaction timing, including FID and INP when available. |
+| `Continuity` | Post-load interaction beacons, clicks, keys, scrolls, rage clicks, long tasks, frame rate, TTI, and interaction timelines. Requires a primary `.70` flavor. |
+| `Errors` | JavaScript, promise, console, event-handler, timer, and supported network errors. Requires a primary `.70` flavor. |
 | `PageParams` | Custom variables, dimensions, metrics, timers, and custom-beacon APIs. |
 | `Akamai` | Akamai-specific delivery and mPulse integration metadata. |
 | `ConfigOverride` | Applies tenant-delivered Boomerang configuration. |
@@ -35,9 +37,19 @@ Plugin presence does not mean every optional field is populated. Browser support
 | `Errors` | Used when delivered | The official plugin takes precedence. If absent, the site reports uncaught errors, unhandled rejections, failed requests, `console.error`, and browser reports through `BOOMR.addError()` and `BOOMR.sendBeacon()`. Distinct errors are capped at ten and batched at most once per second. |
 | `BFCache` | Used when delivered | The official plugin takes precedence. If absent, a persisted `pageshow` event produces a `bfcache` response beacon. |
 | `CWV`-style unload | No named plugin required | Site code sends available CLS, FID, and INP data through `BOOMR.sendBeaconData()` on a non-persisted `pagehide`. |
-| First input | No named plugin required | Site code sends one custom beacon through `BOOMR.sendAll()` after the page-load beacon has completed. |
+| First input | No named plugin required | Site code sends one `api_custom_interaction` beacon through `BOOMR.sendBeaconData()` after the page-load beacon has completed. It does not depend on tenant custom-timer definitions. |
 
 The head bootstrap captures the first input and up to ten errors before the main application initializes. This queue prevents early events from being lost, but it is not an implementation of Boomerang's `Early` plugin and does not send provisional pre-onload beacons.
+
+### Navigation And Page Groups
+
+All SvelteKit-owned links inherit full-document navigation. Every route therefore starts a fresh Boomerang lifecycle and produces an ordinary page-load beacon rather than an unmeasured client-side route change.
+
+`/mpulse-page-context.js` runs before the loader and queues `h.pg` through `BOOMR_mq`. The stable groups are `home`, `maps-index`, `maps-pagination`, `map-detail`, `category`, `category-pagination`, and `blog`; unexpected paths use `other`. Tenant URL-pattern page groups are not required for this taxonomy.
+
+### Required Primary Flavor
+
+Every profile that may be selected as primary must use Akamai's `.70` `cutting-edge-errors` Boomerang flavor. It contains the relevant non-SPA combination of Continuity and Errors. The `.20` default flavor omits both plugins; JavaScript options cannot enable code that is absent from the delivered build. The site retains focused error fallbacks, but Continuity measurements require the `.70` primary runtime.
 
 ## Multi-Tenant Delivery
 
@@ -54,7 +66,8 @@ The primary runtime determines which values exist in the completed payload. Seco
 | Beacon | Trigger | Principal contents |
 | --- | --- | --- |
 | Page load | A full document load | Standard mPulse page timing enriched by the available page-load plugins above. |
-| First input | The first supported user input, after page-load beacon completion | `FirstInputAll` timer and `c.ttfi`. Emitted at most once per document. |
+| First input | The first supported user input, after page-load beacon completion | `http.initiator=api_custom_interaction`, `c.ttfi`, and `et.fid`. Emitted at most once per document. |
+| Continuity interaction | A post-load click, key, scroll, visibility, or orientation interaction when the primary `.70` plugin is delivered | Batched interaction log and timeline, delays, rage clicks, and applicable continuity metrics. |
 | XHR | A consequential Fetch or XHR batch | Request URL, request type, request count, status, and request timing. Background requests without a relevant DOM change do not emit this fallback beacon. |
 | Error | Post-load browser, promise, request, console, or Reporting API error | Normalized error message and source. Arbitrary objects and page data are not serialized. |
 | Custom unload | A non-BFCache page exit when at least one metric is available | `http.initiator=api_custom_unload` plus available `c.cls`, `et.fid`, and `et.inp`. |
@@ -66,11 +79,9 @@ All site-added instrumentation remains inert when `/mpulse-config.js` contains n
 
 These are possible extensions, not current behavior:
 
-1. **Page taxonomy through `PageParams`.** Add stable page groups and dimensions for home, map index, map detail, category, pagination, and editorial pages. This is the clearest remaining enrichment because it would make existing beacons easier to compare without creating extra traffic.
-2. **Explicit multi-page navigation.** Ensure internal links perform full document navigation so each route reliably produces a normal page-load beacon. Prerendering alone does not guarantee this when SvelteKit's client router is enabled.
-3. **`Continuity`.** Enable only if the test programme needs continuity-specific measurements beyond the current EventTiming, FID, INP, and unload data. Configuration for a missing plugin does not load that plugin.
-4. **`Early`.** Enable only when provisional pre-onload beacons are needed to diagnose pages that may fail or stall before normal page-load collection.
-5. **Async interaction coverage.** Revisit AutoXHR settings and action-level verification if the site later gains genuine user-triggered Fetch or XHR workflows.
+1. **`Early`.** Enable only when provisional pre-onload beacons are needed to diagnose pages that may fail or stall before normal page-load collection.
+2. **Async interaction coverage.** Revisit AutoXHR settings and action-level verification if the site later gains genuine user-triggered Fetch or XHR workflows.
+3. **Additional custom dimensions.** Define only dimensions with a concrete testing purpose, and keep their definitions compatible across every enabled tenant.
 
 ## Deliberate Exclusions
 

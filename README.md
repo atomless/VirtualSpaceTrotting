@@ -50,6 +50,9 @@ The intended setup path is deliberately small:
    - Enter the deployed site domain or public URL.
    - Open the app's `General` tab and enable `Show JavaScript` next to the API key.
    - Record both the generated mPulse API key and the script base URL paired with it.
+   - Under `Boomerang Version`, enable the flavor override and select the `.70` `cutting-edge-errors` flavor. This is the non-SPA flavor that contains both `Continuity` and `Errors`.
+
+   Apply the same flavor to every profile that may become primary. Secondary profiles receive the primary runtime's completed payload and do not need the plugin flavor until they are promoted.
 
    Akamai's mPulse API key is a public page instrumentation key, not a REST API secret. It identifies this site's beacons and is necessarily delivered to the browser.
 
@@ -173,6 +176,7 @@ The committed page template loads a same-origin host configuration before the no
 ```html
 <script src="/mpulse-config.js"></script>
 <script src="/mpulse-fanout.js"></script>
+<script src="/mpulse-page-context.js"></script>
 <script>
   var config = window.VST_MPULSE_CONFIG;
   // Fanout starts for secondaries; the loader uses the named primary profile.
@@ -185,19 +189,21 @@ On each page load, the unchanged loader reads the named primary, composes its pa
 
 Secondary delivery is best effort and isolated per destination: one unavailable tenant does not block the primary or other tenants. Tenant configuration is refreshed every five minutes while the last valid configuration remains usable within its advertised cache lifetime. An expired configuration is not used; fanout refreshes it and holds new beacons only in the bounded queue. Each enabled tenant must define compatible custom dimensions, metrics, and timers if those values are to have the same meaning everywhere. Network and browser delivery rules mean exact cross-tenant counts can differ, and beacon/ingestion volume grows with the number of enabled profiles.
 
+SvelteKit-owned links perform full document navigation so every route produces an ordinary page-load beacon. Before Boomerang loads, `/mpulse-page-context.js` queues a stable page group for `home`, `maps-index`, `maps-pagination`, `map-detail`, `category`, `category-pagination`, or `blog`. That `h.pg` value is part of the primary payload and is preserved by fanout.
+
 ### Non-Page-Load Beacons
 
 When a valid host configuration is present, the site also reproduces the consequential non-page-load triggers used by the reference site. Each resulting completed beacon is offered to every enabled tenant:
 
 | Trigger | Beacon behavior |
 | --- | --- |
-| First click, pointer, touch, or key input | Sends one custom first-input beacon after the page-load beacon. |
+| First click, pointer, touch, or key input | Sends one direct `api_custom_interaction` beacon with `c.ttfi` and `et.fid` after the page-load beacon. |
 | XHR or Fetch work that changes the rendered page | Groups concurrent requests and sends one `xhr` response beacon. Background requests with no relevant DOM mutation are ignored. |
 | Uncaught errors, unhandled promise rejections, console errors, and browser reports | Deduplicates and batches up to ten fallback error reports. |
 | Leaving a page | Sends one unload-safe beacon when CLS, FID, or INP data is available. A page entering the back-forward cache is not treated as an unload. |
 | Restoring a page from the back-forward cache | Sends a `bfcache` response beacon when the tenant's Boomerang build does not already provide the BFCache plugin. |
 
-The instrumentation checks the Boomerang build delivered for the primary mPulse profile. Official `AutoXHR`, `Errors`, and `BFCache` plugins take precedence; the site's corresponding fallback is installed only when that plugin is absent. mPulse loader, configuration, collector, and Akamai mapping requests are always excluded from request instrumentation. Normal mirrored `sendBeacon` traffic is excluded from ResourceTiming waterfalls; a keepalive-Fetch transport fallback can still appear as a `fetch` resource. A missing or malformed host configuration leaves both the loader and these listeners inert.
+The instrumentation checks the Boomerang build delivered for the primary mPulse profile. Official `AutoXHR`, `Errors`, and `BFCache` plugins take precedence; the site's corresponding fallback is installed only when that plugin is absent. With the required `.70` flavor, `Continuity` records post-load clicks, keys, scrolls, rage clicks, long tasks, frame rate, and interaction timelines for up to 60 seconds. mPulse loader, configuration, collector, and Akamai mapping requests are always excluded from request instrumentation. Normal mirrored `sendBeacon` traffic is excluded from ResourceTiming waterfalls; a keepalive-Fetch transport fallback can still appear as a `fetch` resource. A missing or malformed host configuration leaves both the loader and these listeners inert.
 
 See [Boomerang instrumentation](docs/boomerang-instrumentation.md) for the plugin inventory, emitted beacon catalogue, deliberate exclusions, and possible extensions.
 

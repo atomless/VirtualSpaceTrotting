@@ -5,6 +5,7 @@ Use ADRs to capture significant architectural or cross-cutting decisions.
 ## Records
 
 - [ADR 0002: Multi-Tenant mPulse Beacon Fanout](0002-mpulse-multi-tenant-beacon-fanout.md)
+- [ADR 0003: Full-Document mPulse Navigation](0003-full-document-mpulse-navigation.md)
 
 ## When An ADR Is Required
 

@@ -9,6 +9,7 @@
     />
     <script src="/mpulse-config.js"></script>
     <script src="/mpulse-fanout.js"></script>
+    <script src="/mpulse-page-context.js"></script>
     <script>
       var config = window.VST_MPULSE_CONFIG;
       var primaryProfile = null;
@@ -49,9 +50,21 @@
 
       window.BOOMR_live = 1;
       window.BOOMR_config = {
-        Errors: { monitorReporting: true, monitorRejections: true },
+        Errors: {
+          enabled: true,
+          maxErrors: 10,
+          monitorReporting: true,
+          monitorRejections: true,
+          sendAfterOnload: true,
+          sendInterval: 1000
+        },
         LOGN: { storeConfig: true },
-        Continuity: { afterOnload: true, afterOnloadMaxLength: false },
+        Continuity: {
+          afterOnload: true,
+          afterOnloadMaxLength: 60000,
+          monitorInteractions: true,
+          monitorStats: false
+        },
         ResourceTiming: {
           trackedResourceTypes: [
             "other",
@@ -299,7 +312,7 @@
     </script>
     %sveltekit.head%
   </head>
-  <body>
+  <body data-sveltekit-reload>
     <div>%sveltekit.body%</div>
   </body>
 </html>

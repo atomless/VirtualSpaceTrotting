@@ -1,6 +1,6 @@
 # VirtualSpaceTrotting Project Status
 
-Last updated: 2026-07-13.
+Last updated: 2026-07-14.
 
 ## Product Status
 
@@ -16,7 +16,7 @@ The current launch seed contains 64 locations across 11 categories. The map inde
 - Deterministic generated preview imagery includes provenance metadata and can be rebuilt without additional API credentials.
 - A Rust Spin component serves the static output and provides `/health`.
 
-## mPulse Status
+## Implemented mPulse Functionality
 
 - The document head contains Akamai's non-blocking Boomerang loader snippet version 14.
 - Enabled endpoint/API-key pairs and the named primary come from a host-managed v2 profile registry rather than the release build.
@@ -42,7 +42,7 @@ The live site is [https://172.239.117.12.sslip.io](https://172.239.117.12.sslip.
 
 ## Remaining Work
 
-- Deploy the v2 registry and multi-tenant fanout upgrade to the live Linode, then verify representative beacons in every enabled tenant.
+- Deploy the current registry and multi-tenant fanout implementation to the live Linode, then verify representative beacons in every enabled tenant.
 - Add individual limited Linux accounts and SSH keys for team members so profile audit history identifies each operator rather than the shared `vst` account.
 - Add further authorised mPulse endpoint/key profiles as testing requires them.
 - Reassess the launch content target and generated image corpus before public launch.

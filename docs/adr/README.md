@@ -4,7 +4,6 @@ Use ADRs to capture significant architectural or cross-cutting decisions.
 
 ## Records
 
-- [ADR 0001: Host-Managed mPulse Profiles](0001-host-managed-mpulse-profiles.md) (superseded)
 - [ADR 0002: Multi-Tenant mPulse Beacon Fanout](0002-mpulse-multi-tenant-beacon-fanout.md)
 
 ## When An ADR Is Required

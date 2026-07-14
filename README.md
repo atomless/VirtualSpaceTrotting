@@ -26,12 +26,11 @@ The intended setup path is deliberately small:
    cd VirtualSpaceTrotting
    ```
 
-2. Add the local setup values.
+2. Prepare local state and add the Linode access token.
 
    ```bash
-   cp .env.example .env.local
+   make setup
    $EDITOR .env.local
-   chmod 600 .env.local
    ```
 
    Fill in `LINODE_TOKEN`:
@@ -66,32 +65,17 @@ The intended setup path is deliberately small:
    make deploy-linode-one-shot DEPLOY_LINODE_ARGS="--remote-name prod --region gb-lon --profile small"
    ```
 
-5. Initialize host-side mPulse administration from an explicit gitignored registry.
-
-   Create `.vst/mpulse-profiles.json` with one or more named profiles:
-
-   ```json
-   {
-     "schema": "virtual-space-trotting.mpulse-profiles.v2",
-     "primary": "dev-alma",
-     "profiles": {
-       "dev-alma": {
-         "description": "Development Alma tenant",
-         "script_base_url": "https://collector.example.com/boomerang/",
-         "api_key": "XXXXX-XXXXX-XXXXX-XXXXX-XXXXX",
-         "enabled": true
-       }
-     }
-   }
-   ```
-
-   `.vst/` is gitignored. Never put the real profile registry in this public repository. The registry itself declares the enabled profiles and primary. Install it explicitly:
+5. Initialize host-side mPulse administration from the safe example registry.
 
    ```bash
+   cp deploy/mpulse/profiles.example.json .vst/mpulse-profiles.json
+   $EDITOR .vst/mpulse-profiles.json
    chmod 600 .vst/mpulse-profiles.json
    make remote-install-mpulse-admin \
      MPULSE_REGISTRY_FILE=.vst/mpulse-profiles.json
    ```
+
+   Replace the example endpoint and key with a paired mPulse endpoint/API-key value before installation. The registry declares which profiles are enabled and which enabled profile is primary. `.vst/` is gitignored; never put the real registry in this public repository.
 
    The setup creates the restricted `vst-mpulse-operators` group. Reconnect over SSH after first installation so the new group membership takes effect.
 
@@ -103,7 +87,39 @@ The intended setup path is deliberately small:
 
 Release bundles are built from committed `HEAD`. Commit and push the work you want deployed before asking the agent to deploy or update the remote.
 
-## Send Beacons To mPulse Profiles
+## Add An mPulse Profile
+
+The authoritative profile registry lives on the Linode. The simplest way to add a named endpoint/API-key pair is to connect over SSH and run:
+
+```bash
+vst-mpulse edit
+```
+
+Add the new entry under `profiles`, separated from the existing entry by a comma, with `"enabled": false`. Then save and close the editor. The script URL must be the HTTPS base ending in `/boomerang/`; the API key is appended to that base when the page loads the tenant build.
+
+```json
+"qa": {
+  "description": "QA tenant",
+  "script_base_url": "https://qa-collector.example.com/boomerang/",
+  "api_key": "YYYYY-YYYYY-YYYYY-YYYYY-YYYYY",
+  "enabled": false
+}
+```
+
+Enable and verify the new destination after the edited registry has been accepted:
+
+```bash
+vst-mpulse enable qa
+vst-mpulse verify
+```
+
+The editor command uses a user-owned temporary copy from `$VISUAL` or `$EDITOR`; root never runs the editor. On save, the complete registry is validated and every changed profile that is already enabled is probed before atomic installation. Enabling the new profile performs its endpoint probes before any browser configuration changes. Use the same `edit` command to change a description, endpoint, or API key. A separate file can be checked without installing it with `vst-mpulse registry validate FILE`.
+
+Registry snapshots are retained in a bounded backup rotation under `/var/opt/virtual-space-trotting/mpulse/state/registry-backups/`. The real registry must remain on the host or in gitignored local state; never commit it to this public repository.
+
+Engineers should use individual limited Linux accounts with their own SSH keys and membership of `vst-mpulse-operators`. The shared `vst` account works, but its history entries can identify only that shared account.
+
+## Control mPulse Delivery
 
 Connect to the Linode over SSH and inspect the registry state:
 
@@ -112,32 +128,31 @@ vst-mpulse list
 vst-mpulse verify
 ```
 
-Every enabled profile receives an attempt for every completed beacon. Enable another destination and, when required, choose which enabled profile supplies the page's Boomerang runtime and plugins:
+Every enabled profile receives an attempt for every completed beacon. Enable or disable destinations with:
 
 ```bash
 vst-mpulse enable PROFILE
-vst-mpulse primary PROFILE
-vst-mpulse verify
-```
-
-The primary is not an exclusive destination: it receives Boomerang's normal beacon and every enabled secondary receives a mirrored copy. `primary` accepts only an enabled profile. To stop sending to a destination, first move the primary elsewhere when necessary, then disable it:
-
-```bash
-vst-mpulse primary OTHER_PROFILE
 vst-mpulse disable PROFILE
 vst-mpulse verify
 ```
 
-The primary and the final enabled profile cannot be disabled. Each mutation validates the complete registry, probes affected enabled tenants, atomically regenerates `/mpulse-config.js`, and verifies the public result. It does not rebuild the site or restart Spin. Refreshed pages use the new set; pages already open retain the set they loaded.
+One enabled profile is primary and supplies the page's Boomerang runtime and plugins. It is also a destination, while every enabled secondary receives a mirrored copy. Change it with:
 
-If an operator makes the wrong valid change, restore the preceding complete registry state and inspect the sanitized history:
+```bash
+vst-mpulse primary PROFILE
+vst-mpulse verify
+```
+
+`primary` accepts only an enabled profile. The primary and final enabled profile cannot be disabled, so move the primary before disabling it when necessary. Each mutation validates the complete registry, probes affected enabled tenants, atomically regenerates `/mpulse-config.js`, and verifies the public result. It does not rebuild the site or restart Spin. Refreshed pages use the new set; pages already open retain the set they loaded.
+
+Restore the preceding complete registry snapshot or inspect sanitized history with:
 
 ```bash
 vst-mpulse rollback
 vst-mpulse history
 ```
 
-The same operations can also be run from a configured engineering checkout:
+The same routine operations can be run from a configured engineering checkout:
 
 ```bash
 make remote-mpulse-list
@@ -149,44 +164,7 @@ make remote-mpulse-verify
 
 If a probe or public verification fails, the helper automatically restores the preceding registry and browser configuration.
 
-### Add or Edit Profiles
-
-The authoritative profile registry lives on the Linode. Each named profile pairs one Boomerang script base URL with its associated API key:
-
-```json
-{
-  "schema": "virtual-space-trotting.mpulse-profiles.v2",
-  "primary": "dev-alma",
-  "profiles": {
-    "dev-alma": {
-      "description": "Development Alma tenant",
-      "script_base_url": "https://collector.example.com/boomerang/",
-      "api_key": "XXXXX-XXXXX-XXXXX-XXXXX-XXXXX",
-      "enabled": true
-    },
-    "qa": {
-      "description": "QA tenant",
-      "script_base_url": "https://qa-collector.example.com/boomerang/",
-      "api_key": "YYYYY-YYYYY-YYYYY-YYYYY-YYYYY",
-      "enabled": false
-    }
-  }
-}
-```
-
-To add a profile or change an existing endpoint/key pair, connect over SSH and run:
-
-```bash
-vst-mpulse edit
-```
-
-The command opens a user-owned temporary copy in `$VISUAL` or `$EDITOR`. When the editor closes, it validates the complete registry and probes every changed profile that will be enabled before the privileged helper atomically installs it. Root never runs the editor. Prefer `enable`, `disable`, and `primary` for ordinary state changes; use `edit` for profile inventory or endpoint/key changes. A file can be checked without installing it with `vst-mpulse registry validate FILE`.
-
-Previous registries are retained in a bounded backup rotation under `/var/opt/virtual-space-trotting/mpulse/state/registry-backups/`. The real registry must remain on the host or in gitignored local state; never commit it to this public repository.
-
-Engineers should use individual limited Linux accounts with their own SSH keys and membership of `vst-mpulse-operators`. The shared `vst` account works, but its history entries can identify only that shared account.
-
-## Boomerang Snippet
+## How mPulse Fanout Works
 
 VirtualSpaceTrotting uses origin-side mPulse tagging because the current launch target is a Linode-hosted Spin site. The committed page template permanently contains Akamai's non-blocking loader in the document `<head>`, after position-sensitive metadata and before the app's main scripts. Profile operations do not edit this HTML or replace the loader.
 

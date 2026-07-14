@@ -10,7 +10,7 @@ One enabled host-managed profile is designated as primary. Its endpoint/key pair
 
 ### Page-Load Enrichment
 
-As verified on 2026-06-30, the then-primary tenant-delivered build supplied these relevant plugins. Treat this as a deployment snapshot rather than a permanent application guarantee.
+The primary tenant controls which Boomerang plugins are delivered. VirtualSpaceTrotting uses the following relevant plugin capabilities when they are present in that build:
 
 | Plugin | Data added to beacons |
 | --- | --- |
@@ -29,13 +29,13 @@ Plugin presence does not mean every optional field is populated. Browser support
 
 ### Additional-Beacon Plugins And Fallbacks
 
-| Capability | Primary runtime snapshot | Site handling |
+| Capability | Primary runtime behavior | Site handling |
 | --- | --- | --- |
-| `AutoXHR` | Present | The official plugin takes precedence. If absent, the site observes Fetch and XHR batches and calls `BOOMR.responseEnd()` only when the request causes a relevant DOM mutation. Collector and mPulse requests are excluded. |
-| `Errors` | Present | The official plugin takes precedence. If absent, the site reports uncaught errors, unhandled rejections, failed requests, `console.error`, and browser reports through `BOOMR.addError()` and `BOOMR.sendBeacon()`. Distinct errors are capped at ten and batched at most once per second. |
-| `BFCache` | Present | The official plugin takes precedence. If absent, a persisted `pageshow` event produces a `bfcache` response beacon. |
-| `CWV`-style unload | No named plugin | Site code sends available CLS, FID, and INP data through `BOOMR.sendBeaconData()` on a non-persisted `pagehide`. |
-| First input | No named plugin | Site code sends one custom beacon through `BOOMR.sendAll()` after the page-load beacon has completed. |
+| `AutoXHR` | Used when delivered | The official plugin takes precedence. If absent, the site observes Fetch and XHR batches and calls `BOOMR.responseEnd()` only when the request causes a relevant DOM mutation. Collector and mPulse requests are excluded. |
+| `Errors` | Used when delivered | The official plugin takes precedence. If absent, the site reports uncaught errors, unhandled rejections, failed requests, `console.error`, and browser reports through `BOOMR.addError()` and `BOOMR.sendBeacon()`. Distinct errors are capped at ten and batched at most once per second. |
+| `BFCache` | Used when delivered | The official plugin takes precedence. If absent, a persisted `pageshow` event produces a `bfcache` response beacon. |
+| `CWV`-style unload | No named plugin required | Site code sends available CLS, FID, and INP data through `BOOMR.sendBeaconData()` on a non-persisted `pagehide`. |
+| First input | No named plugin required | Site code sends one custom beacon through `BOOMR.sendAll()` after the page-load beacon has completed. |
 
 The head bootstrap captures the first input and up to ten errors before the main application initializes. This queue prevents early events from being lost, but it is not an implementation of Boomerang's `Early` plugin and does not send provisional pre-onload beacons.
 

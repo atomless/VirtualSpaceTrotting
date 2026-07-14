@@ -2,11 +2,11 @@
 
 ## Status
 
-Accepted on 2026-07-13. Supersedes [ADR 0001](0001-host-managed-mpulse-profiles.md).
+Accepted on 2026-07-13.
 
 ## Context
 
-The host-managed registry in ADR 0001 allowed engineers to switch one Linode-hosted site between mPulse tenants. The test requirement changed: every completed beacon should be sent to every configured destination that is currently enabled.
+VirtualSpaceTrotting needs every completed beacon to be sent to every configured destination that is currently enabled, while keeping tenant configuration out of the public repository.
 
 Boomerang owns global page state and its plugin lifecycle, so independently loading one runtime per tenant risks duplicate listeners, competing session state, and duplicate primary measurements. Current tenant-delivered Boomerang and Akamai's current source do not provide a supported multi-tenant secondary-beacon option. A repository registry would also expose inactive tenant inventory in a public project.
 
@@ -22,7 +22,7 @@ For each secondary, fanout shallow-clones the completed payload and replaces onl
 
 Each secondary has independent state. Configuration requests are strictly validated, collector URLs must be HTTPS without credentials, query, or fragment, pre-configuration queues are FIFO-bounded to 25 beacons and 30 seconds, and configuration refreshes run every five minutes. A failed refresh retains the last valid value only within its advertised cache lifetime; expired configuration is not used and triggers another request. Diagnostics are frozen and redacted. ResourceTiming tracks every supported initiator type except `beacon`, preventing normal `sendBeacon` mirrors from entering later waterfalls; a keepalive-Fetch fallback remains observable as `fetch`.
 
-Operators use `vst-mpulse enable`, `disable`, and `primary`; `list`, `verify`, `edit`, `history`, and snapshot `rollback` remain available. The registry is the complete runtime state. Mutations retain the existing narrow sudo boundary, lock, validation, tenant probing, atomic publication, public verification, sanitized history, bounded backups, and automatic restoration after failed verification. A v1 registry migrates with only its previously selected profile enabled and primary.
+Operators use `vst-mpulse enable`, `disable`, and `primary`; `list`, `verify`, `edit`, `history`, and snapshot `rollback` are also available. The registry is the complete runtime state. Mutations use a narrow sudo boundary, lock, validation, tenant probing, atomic publication, public verification, sanitized history, bounded backups, and automatic restoration after failed verification.
 
 ## Consequences
 
@@ -43,19 +43,17 @@ Operators use `vst-mpulse enable`, `disable`, and `primary`; `list`, `verify`, `
 - Relay primary beacons through a server-side fanout service:
   - Rejected because it adds a new public ingestion service, payload handling boundary, availability dependency, and mPulse protocol maintenance burden.
 - Duplicate instrumentation at build time:
-  - Rejected because it restores workstation-dependent configuration and still does not solve multiple-runtime ownership.
-- Keep exclusive profile switching:
-  - Rejected because it no longer satisfies the multi-tenant comparison requirement.
+  - Rejected because it makes configuration workstation-dependent and still does not solve multiple-runtime ownership.
 
 ## Rollback
 
-`vst-mpulse rollback` restores the immediately preceding complete v2 registry snapshot and republishes its generated browser configuration. During deployment, v1 state can be migrated but is not silently discarded. Application rollback to the previous exclusive-switching implementation requires restoring compatible host tooling and its saved v1 selection state together; mixing the two contracts is unsupported.
+`vst-mpulse rollback` restores the immediately preceding complete registry snapshot and republishes its generated browser configuration.
 
 The host installer snapshots the existing CLI, privileged helper, parser, sudoers, administrator configuration, registry, public browser configuration, and Caddy state before changing them, and restores that set after any setup failure. If one-shot deployment has already activated a new application release when mPulse setup fails, it also attempts the existing previous-release directory rollback.
 
 ## Verification
 
-- Registry, migration, mutation, rollback, CLI, installer, sudoers, and one-shot deployment behavior have focused Python tests.
+- Registry, mutation, rollback, CLI, installer, sudoers, and one-shot deployment behavior have focused Python tests.
 - The classic fanout script is executed in isolated Node VM tests covering tenant configuration, payload preservation, native transport fallback, queue limits, refresh, failure isolation, event attachment, and redacted diagnostics.
 - Static template tests require the host configuration and fanout ordering, primary loader selection, inert placeholder, and complete ResourceTiming initiator allowlist except `beacon`.
 - `vst-mpulse verify` probes every enabled script/config pair and verifies the complete public browser configuration and public health endpoint.

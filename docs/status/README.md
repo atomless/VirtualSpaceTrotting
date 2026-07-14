@@ -37,12 +37,12 @@ See [Boomerang instrumentation](../boomerang-instrumentation.md) for the plugin 
 - Release bundles are built from committed `HEAD` and remain independent of the host's mPulse registry.
 - Profile configuration and state live under `/etc/opt/virtual-space-trotting` and `/var/opt/virtual-space-trotting`, so ordinary application deployments preserve them.
 - Deployment and profile mutations share an exclusive lock and automatically roll back on failed verification.
+- The live host runs the multi-tenant fanout implementation with `dev-alma` as its enabled primary profile.
 
 The live site is [https://172.239.117.12.sslip.io](https://172.239.117.12.sslip.io).
 
 ## Remaining Work
 
-- Deploy the current registry and multi-tenant fanout implementation to the live Linode, then verify representative beacons in every enabled tenant.
 - Add individual limited Linux accounts and SSH keys for team members so profile audit history identifies each operator rather than the shared `vst` account.
 - Add further authorised mPulse endpoint/key profiles as testing requires them.
 - Reassess the launch content target and generated image corpus before public launch.
